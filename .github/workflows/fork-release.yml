@@ -107,8 +107,7 @@ jobs:
           tools="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n 1)"
           for abi in arm64-v8a armeabi-v7a; do
             apk="${APK_DIR}/app-full-${abi}-release.apk"
-            python3 scripts/verify_native_apk.py "$apk" --abi "$abi" > /dev/null
-            bash scripts/fork-release-check.sh "$apk" "com.nuvio.tv.test${APP_ID_SUFFIX}" "$VERSION_CODE" "$TAG" "$tools"
+            bash scripts/fork-release-check.sh "$apk" "com.nuvio.tv.test${APP_ID_SUFFIX}" "$VERSION_CODE" "$TAG" "$tools" "$abi"
           done
 
       - name: Push the merge and tag
