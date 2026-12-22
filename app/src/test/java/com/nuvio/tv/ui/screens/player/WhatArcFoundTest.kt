@@ -146,6 +146,16 @@ class WhatArcFoundTest {
     }
 
     @Test
+    fun resolutionMatchingAloneIsNotEnoughWithFrameRateMatchingOff() {
+        val found = ScreenRateCheck.find(
+            23.976f, 3840, 2160, 59.94f, listOf(59.94f), listOf(23.976f), resolutionMatching = true,
+            resolutionSwitching = true, frameRateMatching = false
+        )!!
+        assertTrue(found.resolutionMatchingHelps)
+        assertTrue(found.frameRateMatchingOff)
+    }
+
+    @Test
     fun suggestionsLeaveOutRatesTheScreenAlreadyOffers() {
         val sixty = ScreenRateCheck.find(23.976f, 1920, 1080, 60f, listOf(60f), emptyList(), false, true)!!
         assertEquals(listOf(24, 48), sixty.suggested)

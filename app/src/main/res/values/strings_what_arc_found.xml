@@ -7,6 +7,8 @@
     <string name="report_found_torrent_two">Only two people are sharing this file, so it arrives too slowly to play smoothly. This comes from the torrent, not from Arc. Try a source with more seeds, or a Debrid source.</string>
     <string name="report_found_rate_title">Your screen has no rate that suits this film</string>
     <string name="report_found_rate_res">This film runs at %1$s frames a second, but your screen only offers %2$s Hz at this resolution, so movement judders %3$s. Turn on Resolution matching in Arc, or choose %4$s in the box\'s own display settings.</string>
+    <string name="report_found_rate_res_both">This film runs at %1$s frames a second, but your screen only offers %2$s Hz at this resolution, so movement judders %3$s. Turn on Frame Rate Matching and Resolution matching in Arc, or choose %4$s in the box\'s own display settings.</string>
+    <string name="report_found_rate_title_other_size">This film needs another screen resolution</string>
     <string name="report_found_rate_box">This film runs at %1$s frames a second, but your screen only offers %2$s Hz at this resolution, so movement judders %3$s. Choose %4$s in the box\'s own display settings, if it offers it.</string>
     <string name="report_found_judder_once">about once a second</string>
     <string name="report_found_judder_twice">about twice a second</string>

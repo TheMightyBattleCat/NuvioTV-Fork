@@ -4,6 +4,8 @@ import android.app.Activity
 import android.os.Build
 import android.util.Log
 import android.view.Display
+import kotlin.math.abs
+import kotlin.math.min
 import kotlin.math.roundToInt
 
 /**
@@ -26,6 +28,8 @@ object DisplayCapabilities {
         val supportedModes: List<Display.Mode>,
         val currentModeId: Int,
         val apiSupported: Boolean,
+        /** No rate at this resolution suits a 23.976 or 24 fps film, but one at another resolution does. */
+        val filmRateNeedsOtherSize: Boolean = false,
     ) {
         /** The TV lists rates it reaches without a mode change (QMS / VRR). */
         val offersSeamlessRates: Boolean
@@ -57,6 +61,8 @@ object DisplayCapabilities {
             supportedModes = modes,
             currentModeId = current.modeId,
             apiSupported = true,
+            // A box that sets its own output ignores mode requests, so another size is no help there.
+            filmRateNeedsOtherSize = !BoxOwnOutput.on(activity) && filmRateNeedsOtherSize(modes, current.modeId),
         )
     }
 
@@ -104,6 +110,42 @@ object DisplayCapabilities {
         val distinctResolutions = modes.map { it.physicalWidth to it.physicalHeight }.toSet()
         return (distinctRates.size >= 2) to (distinctResolutions.size >= 2)
     }
+
+    /** Pure predicate: film rates are missing at the current size and there at another one of 720p or more. */
+    internal fun filmRateNeedsOtherSize(modes: List<Display.Mode>, currentModeId: Int): Boolean {
+        val current = modes.firstOrNull { it.modeId == currentModeId } ?: return false
+        val (here, other) = modes.partition {
+            it.physicalWidth == current.physicalWidth && it.physicalHeight == current.physicalHeight
+        }
+        return here.none { showsFilmEvenly(it.refreshRate) } && other.any {
+            isSwitchTarget(it.physicalWidth, it.physicalHeight) && showsFilmEvenly(it.refreshRate)
+        }
+    }
+
+    /** Resolution matching never goes below 720p on a screen that offers more. */
+    internal fun isSwitchTarget(width: Int, height: Int): Boolean = min(width, height) >= MIN_SHORT_SIDE
+
+    private fun showsFilmEvenly(hz: Float): Boolean {
+        val multiple = (hz / FILM_FPS).roundToInt()
+        return multiple in 1..MAX_FILM_MULTIPLE && abs(hz / FILM_FPS - multiple) / multiple <= FILM_TOLERANCE
+    }
+
+    /** Every mode Android lists, one line per resolution, largest first: "3840x2160: 23.976, 59.94 Hz". */
+    internal fun modeLines(modes: List<Display.Mode>): List<String> = modes
+        .groupBy { it.physicalWidth to it.physicalHeight }
+        .entries
+        .sortedByDescending { (size, _) -> size.first.toLong() * size.second }
+        .map { (size, sameSize) ->
+            val rates = sameSize.map { roundedMilliHz(it.refreshRate) }.distinct().sorted().joinToString(", ") {
+                java.math.BigDecimal.valueOf(it.toLong(), 3).stripTrailingZeros().toPlainString()
+            }
+            "${size.first}x${size.second}: $rates Hz"
+        }
+
+    private const val MIN_SHORT_SIDE = 720
+    private const val FILM_FPS = 24000f / 1001f
+    private const val MAX_FILM_MULTIPLE = 5
+    private const val FILM_TOLERANCE = 0.01f
 
     private fun roundedMilliHz(refreshRate: Float): Int = (refreshRate * 1000f).roundToInt()
 }

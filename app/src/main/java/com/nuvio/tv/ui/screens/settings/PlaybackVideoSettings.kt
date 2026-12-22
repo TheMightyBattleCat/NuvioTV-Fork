@@ -66,10 +66,7 @@ internal fun PlaybackVideoSection(
     val frameRateFocusRequester = remember { FocusRequester() }
     val resolutionSwitchingSupported = !displayCapabilities.apiSupported ||
         displayCapabilities.supportsResolutionSwitching
-    val showAfrWarning = (settings.frameRateMatchingMode != FrameRateMatchingMode.OFF &&
-        displayCapabilities.apiSupported &&
-        !displayCapabilities.supportsFrameRateSwitching) ||
-        (settings.resolutionMatchingEnabled && !resolutionSwitchingSupported)
+    val afrCard = afrCardFor(settings, displayCapabilities)
 
     SettingsToggleRow(
         title = stringResource(R.string.playback_dim_hdr_overlays),
@@ -84,7 +81,7 @@ internal fun PlaybackVideoSection(
         title = stringResource(R.string.playback_afr_mode),
         subtitle = null,
         value = frameRateMatchingLabel(settings.frameRateMatchingMode),
-        titleTrailingIcon = if (showAfrWarning) Icons.Default.Warning else null,
+        titleTrailingIcon = if (afrCard != null) Icons.Default.Warning else null,
         titleTrailingIconTint = NuvioTheme.colors.Warning,
         enabled = enabled,
         modifier = Modifier.focusRequester(frameRateFocusRequester),
@@ -140,15 +137,30 @@ internal fun PlaybackVideoSection(
             enabled = enabled
         )
     }
-    AfrCapabilityWarningCard(
-        snapshot = displayCapabilities,
-        afrModeOn = settings.frameRateMatchingMode != FrameRateMatchingMode.OFF,
-        resolutionMatchingOn = settings.resolutionMatchingEnabled,
-        onDisableAll = { onUpdate { disableAfrAndResolution() } },
-        onDisableAfrOnly = { onUpdate { setFrameRateMatchingMode(FrameRateMatchingMode.OFF) } },
-        onDisableResolutionOnly = { onUpdate { setResolutionMatchingEnabled(false) } },
-        focusAfterDisable = frameRateFocusRequester
-    )
+    if (displayCapabilities.supportedModes.isNotEmpty()) {
+        SettingsNote(
+            text = stringResource(
+                R.string.playback_afr_screen_modes,
+                DisplayCapabilities.modeLines(displayCapabilities.supportedModes).joinToString("\n")
+            )
+        )
+    }
+    if (afrCard != null) {
+        AfrCapabilityWarningCard(
+            card = afrCard,
+            onAction = {
+                onUpdate {
+                    when (afrCard) {
+                        AfrCard.USE_OTHER_SIZE -> setResolutionMatchingEnabled(true)
+                        AfrCard.BOTH_UNSUPPORTED -> disableAfrAndResolution()
+                        AfrCard.RATE_UNSUPPORTED -> setFrameRateMatchingMode(FrameRateMatchingMode.OFF)
+                        AfrCard.SIZE_UNSUPPORTED -> setResolutionMatchingEnabled(false)
+                    }
+                }
+            },
+            focusAfterAction = frameRateFocusRequester
+        )
+    }
 
     if (settings.usesExoPlayerEngine) {
         val dv81Conversion = settings.dv7HandlingMode == Dv7HandlingMode.DV81_LIBDOVI
@@ -237,6 +249,49 @@ internal fun PlaybackVideoSection(
             },
             enabled = enabled
         )
+    }
+}
+
+internal enum class AfrCard(val titleRes: Int, val bodyRes: Int, val buttonRes: Int) {
+    USE_OTHER_SIZE(
+        R.string.playback_afr_use_other_size_title,
+        R.string.playback_afr_use_other_size_body,
+        R.string.playback_afr_use_other_size_button
+    ),
+    BOTH_UNSUPPORTED(
+        R.string.playback_afr_capability_unsupported_title,
+        R.string.playback_afr_capability_both_problem_body,
+        R.string.playback_afr_capability_disable_both_button
+    ),
+    RATE_UNSUPPORTED(
+        R.string.playback_afr_capability_unsupported_title,
+        R.string.playback_afr_capability_only_afr_unsupported_body,
+        R.string.playback_afr_capability_disable_button
+    ),
+    SIZE_UNSUPPORTED(
+        R.string.playback_afr_capability_unsupported_title,
+        R.string.playback_afr_capability_only_res_unsupported_body,
+        R.string.playback_afr_capability_disable_resolution_button
+    )
+}
+
+/**
+ * The card under the frame rate rows, null when all is well. A film rate at another resolution is reachable, so that
+ * case offers the switch instead of advising to turn frame rate matching off.
+ */
+internal fun afrCardFor(settings: PlayerSettings, display: DisplayCapabilities.Snapshot): AfrCard? {
+    if (!display.apiSupported) return null
+    val afrOn = settings.frameRateMatchingMode != FrameRateMatchingMode.OFF
+    if (afrOn && display.filmRateNeedsOtherSize) {
+        return AfrCard.USE_OTHER_SIZE.takeUnless { settings.resolutionMatchingEnabled || settings.afrAllowOtherSizes }
+    }
+    val rateProblem = afrOn && !display.supportsFrameRateSwitching
+    val sizeProblem = settings.resolutionMatchingEnabled && !display.supportsResolutionSwitching
+    return when {
+        rateProblem && sizeProblem -> AfrCard.BOTH_UNSUPPORTED
+        rateProblem -> AfrCard.RATE_UNSUPPORTED
+        sizeProblem -> AfrCard.SIZE_UNSUPPORTED
+        else -> null
     }
 }
 
@@ -335,35 +390,10 @@ private fun mpvDirectDecodeModeLabel(mode: MpvDirectDecodeMode): String = when (
 
 @Composable
 private fun AfrCapabilityWarningCard(
-    snapshot: DisplayCapabilities.Snapshot,
-    afrModeOn: Boolean,
-    resolutionMatchingOn: Boolean,
-    onDisableAll: () -> Unit,
-    onDisableAfrOnly: () -> Unit,
-    onDisableResolutionOnly: () -> Unit,
-    focusAfterDisable: FocusRequester
+    card: AfrCard,
+    onAction: () -> Unit,
+    focusAfterAction: FocusRequester
 ) {
-    if (!snapshot.apiSupported) return
-
-    val afrProblem = afrModeOn && !snapshot.supportsFrameRateSwitching
-    val resProblem = resolutionMatchingOn && !snapshot.supportsResolutionSwitching
-    if (!afrProblem && !resProblem) return
-
-    val bodyRes = when {
-        afrProblem && resProblem -> R.string.playback_afr_capability_both_problem_body
-        afrProblem -> R.string.playback_afr_capability_only_afr_unsupported_body
-        else -> R.string.playback_afr_capability_only_res_unsupported_body
-    }
-    val buttonRes = when {
-        afrProblem && resProblem -> R.string.playback_afr_capability_disable_both_button
-        afrProblem -> R.string.playback_afr_capability_disable_button
-        else -> R.string.playback_afr_capability_disable_resolution_button
-    }
-    val onDisable: () -> Unit = when {
-        afrProblem && resProblem -> onDisableAll
-        afrProblem -> onDisableAfrOnly
-        else -> onDisableResolutionOnly
-    }
     val warningTone = NuvioTheme.colors.Warning
 
     Column(
@@ -387,7 +417,7 @@ private fun AfrCapabilityWarningCard(
             )
             Spacer(modifier = Modifier.width(10.dp))
             Text(
-                text = stringResource(R.string.playback_afr_capability_unsupported_title),
+                text = stringResource(card.titleRes),
                 style = MaterialTheme.typography.titleSmall,
                 color = NuvioTheme.colors.TextPrimary,
                 maxLines = 1,
@@ -396,17 +426,17 @@ private fun AfrCapabilityWarningCard(
         }
         Spacer(modifier = Modifier.height(6.dp))
         Text(
-            text = stringResource(bodyRes),
+            text = stringResource(card.bodyRes),
             style = MaterialTheme.typography.bodySmall,
             color = NuvioTheme.colors.TextSecondary
         )
         Spacer(modifier = Modifier.height(NuvioTheme.spacing.md))
         SettingsActionRow(
-            title = stringResource(buttonRes),
+            title = stringResource(card.buttonRes),
             subtitle = null,
             onClick = {
-                runCatching { focusAfterDisable.requestFocus() }
-                onDisable()
+                runCatching { focusAfterAction.requestFocus() }
+                onAction()
             }
         )
     }

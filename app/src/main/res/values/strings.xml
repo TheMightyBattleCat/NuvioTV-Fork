@@ -932,11 +932,15 @@
     <string name="playback_afr_other_sizes_sub">If your TV has no matching rate at this resolution, Arc can switch to one that has, such as 4K at 24 Hz. Never lower than the video. Your usual resolution comes back when you stop.</string>
     <string name="playback_afr_capability_unsupported_title">Some settings may not work</string>
     <string name="playback_afr_capability_both_problem_body">Auto Frame Rate and resolution matching are both enabled, but your display reports only one refresh rate and one resolution. Neither may take effect, and it is recommended to disable both.</string>
-    <string name="playback_afr_capability_only_afr_unsupported_body">Auto Frame Rate is enabled but your display reports only one refresh rate. Switching may have no effect, and it is recommended to disable.</string>
+    <string name="playback_afr_capability_only_afr_unsupported_body">Auto Frame Rate is enabled but your display reports only one refresh rate at this resolution. Switching may have no effect, and it is recommended to disable.</string>
     <string name="playback_afr_capability_only_res_unsupported_body">Resolution matching is enabled but your display reports only one resolution. Matching may have no effect, and it is recommended to disable.</string>
     <string name="playback_afr_capability_disable_button">Disable AFR</string>
     <string name="playback_afr_capability_disable_resolution_button">Disable resolution matching</string>
     <string name="playback_afr_capability_disable_both_button">Disable both</string>
+    <string name="playback_afr_use_other_size_title">Films need another resolution</string>
+    <string name="playback_afr_use_other_size_body">Your screen has no film rate (23.976 or 24 Hz) at this resolution, but it does at another one. Resolution matching lets Arc switch to it when a video starts. Other videos may then play at their own resolution too, a 4K film may play at a lower one, and the picture goes dark for a moment.</string>
+    <string name="playback_afr_use_other_size_button">Turn on Resolution matching</string>
+    <string name="playback_afr_screen_modes">What your screen offers:\n%1$s</string>
     <string name="playback_player_external_desc">Always open streams in an external app</string>
     <string name="playback_player_ask_desc">Choose the player each time</string>
     <string name="playback_player_auto">Auto (best for content)</string>
@@ -4159,6 +4163,7 @@
     <string name="assessment_grounds_afr_on">Display reports multiple refresh rates at the current resolution (%1$s)</string>
     <string name="assessment_grounds_afr_already">Already on - Start vs Start &amp; stop is preference: fewer HDMI resyncs vs the UI returning to 60 Hz</string>
     <string name="assessment_grounds_afr_single">Single-rate display at the current resolution - nothing to switch to</string>
+    <string name="assessment_grounds_afr_other_size">Film rates are only offered at another resolution. To use them, turn on Frame Rate Matching and Resolution matching</string>
     <string name="assessment_grounds_display_unknown">Couldn\'t inspect the display from this screen - leave as is and verify by eye</string>
     <string name="assessment_grounds_dv7_auto">Auto resolves on this device to: %1$s</string>
     <string name="assessment_grounds_dv7_unknown">Display doesn\'t report its HDR types - Auto still applies a defensive base-layer strip; verify by eye</string>

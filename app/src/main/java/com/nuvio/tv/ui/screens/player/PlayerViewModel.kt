@@ -718,7 +718,7 @@ class PlayerViewModel @Inject constructor(
                 if (videoPresentation == PlaybackVideoPresentation.NATIVE) add("native output")
                 if (videoPresentation == PlaybackVideoPresentation.UNCONFIGURED) add("video unconfigured")
                 if (videoPresentation == PlaybackVideoPresentation.UNSUPPORTED) add("metrics unavailable")
-                if (singleMode) add("1 mode")
+                if (singleMode) add("1 mode at this resolution")
                 addAll(com.nuvio.tv.core.player.boxOwnOutputNotes(boxSetsOwnOutput))
             }
             val suffix = if (notes.isEmpty()) "" else " · " + notes.joinToString(", ")

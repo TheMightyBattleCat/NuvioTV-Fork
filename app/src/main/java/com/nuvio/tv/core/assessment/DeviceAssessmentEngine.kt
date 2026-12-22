@@ -610,6 +610,17 @@ object DeviceAssessmentEngine {
                         changeNeeded = false
                     )
                 }
+            } else if (display.filmRateNeedsOtherSize) {
+                // Reachable, but only with a resolution change: the viewer's call, never written.
+                items += AssessmentItem(
+                    key = "afr",
+                    title = s(R.string.assessment_item_afr),
+                    currentValue = afrModeLabel(context, settings.frameRateMatchingMode),
+                    recommendedValue = s(R.string.assessment_value_your_call),
+                    grounds = s(R.string.assessment_grounds_afr_other_size),
+                    tier = AssessmentTier.CALCULATED,
+                    changeNeeded = false
+                )
             } else {
                 items += AssessmentItem(
                     key = "afr",
@@ -794,6 +805,7 @@ object DeviceAssessmentEngine {
                 FrameRateMatchingMode.START_STOP.takeIf {
                     settings.frameRateMatchingMode == FrameRateMatchingMode.OFF
                 }
+            display.filmRateNeedsOtherSize -> null
             else -> FrameRateMatchingMode.OFF.takeIf {
                 settings.frameRateMatchingMode != FrameRateMatchingMode.OFF
             }

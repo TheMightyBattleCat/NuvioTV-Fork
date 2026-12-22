@@ -395,9 +395,13 @@ private fun PlayerRuntimeController.screenRateCheckCard(): PlayerErrorCard? {
         height = mode.physicalHeight,
         screenHz = mode.refreshRate,
         ratesHere = here.map { it.refreshRate },
-        ratesOtherSizes = other.map { it.refreshRate },
+        ratesOtherSizes = other
+            .filter { com.nuvio.tv.core.player.DisplayCapabilities.isSwitchTarget(it.physicalWidth, it.physicalHeight) }
+            .map { it.refreshRate },
         resolutionMatching = currentPlayerSettingsForReport.resolutionMatchingEnabled,
-        resolutionSwitching = com.nuvio.tv.core.player.DisplayCapabilities.deriveSupport(modes, mode.modeId).second
+        resolutionSwitching = !com.nuvio.tv.core.player.BoxOwnOutput.on(context) &&
+            com.nuvio.tv.core.player.DisplayCapabilities.deriveSupport(modes, mode.modeId).second,
+        frameRateMatching = currentPlayerSettingsForReport.frameRateMatchingMode != com.nuvio.tv.data.local.FrameRateMatchingMode.OFF
     ) ?: return null
     return screenRateCard(context, finding)
 }

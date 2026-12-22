@@ -143,6 +143,7 @@ internal data class RateFinding(
     val judder: Judder,
     val suggested: List<Int>,
     val resolutionMatchingHelps: Boolean,
+    val frameRateMatchingOff: Boolean = false,
 )
 
 /**
@@ -169,6 +170,7 @@ internal object ScreenRateCheck {
         ratesOtherSizes: List<Float>,
         resolutionMatching: Boolean,
         resolutionSwitching: Boolean,
+        frameRateMatching: Boolean = true,
     ): RateFinding? {
         val fps = filmFps?.takeIf { it >= MIN_FPS } ?: return null
         val hz = screenHz?.takeIf { it >= MIN_FPS } ?: return null
@@ -183,7 +185,10 @@ internal object ScreenRateCheck {
             ratesHere = ratesHere.distinct().sorted(),
             judder = judder(hz, fps),
             suggested = suggested,
-            resolutionMatchingHelps = resolutionSwitching && !resolutionMatching && ratesOtherSizes.any { suits(it, fps) },
+            // Resolution matching does nothing by itself: frame rate matching has to be on too.
+            resolutionMatchingHelps = resolutionSwitching && !(resolutionMatching && frameRateMatching) &&
+                ratesOtherSizes.any { suits(it, fps) },
+            frameRateMatchingOff = !frameRateMatching,
         )
     }
 
@@ -254,12 +259,19 @@ internal fun screenRateCard(context: Context, finding: RateFinding): PlayerError
         else context.getString(R.string.report_found_rate_hz, rates[0])
     }
     val message = context.getString(
-        if (finding.resolutionMatchingHelps) R.string.report_found_rate_res else R.string.report_found_rate_box,
+        when {
+            !finding.resolutionMatchingHelps -> R.string.report_found_rate_box
+            finding.frameRateMatchingOff -> R.string.report_found_rate_res_both
+            else -> R.string.report_found_rate_res
+        },
         fps, here, judder, choice
     )
     return PlayerErrorCard(
         PlayerErrorCause.ScreenRate,
-        context.getString(R.string.report_found_rate_title),
+        context.getString(
+            if (finding.resolutionMatchingHelps) R.string.report_found_rate_title_other_size
+            else R.string.report_found_rate_title
+        ),
         message,
         PlayerErrorCauses.factsLine(
             "$fps fps",
