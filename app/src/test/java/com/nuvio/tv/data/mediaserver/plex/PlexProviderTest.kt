@@ -1,5 +1,6 @@
 package com.nuvio.tv.data.mediaserver.plex
 
+import com.nuvio.tv.data.mediaserver.ServerVideoQuality
 import com.nuvio.tv.data.mediaserver.ServerConnection
 import com.nuvio.tv.data.mediaserver.ServerException
 import com.nuvio.tv.data.mediaserver.ServerFailure
@@ -784,5 +785,79 @@ class PlexProviderTest {
         val (provider, _) = plex { null }
         val url = provider.staticStreamUrl(session(), ServerPlaybackTarget(ServerItemRef("c1", "101"), "21"))
         assertEquals("$base/library/parts/21/file?X-Plex-Token=srvt", url)
+    }
+
+    private fun converting(item: String) = plex { request ->
+        when (request.url.encodedPath) {
+            "/library/metadata/101" -> Reply(200, container("\"Metadata\":[$item]"))
+            "/video/:/transcode/universal/decision" -> Reply(200, container("\"generalDecisionCode\":1000"))
+            "/library/parts/21/1700000000/file.mkv" -> Reply(206, "x")
+            else -> null
+        }
+    }
+
+    private val file = ServerPlaybackTarget(ServerItemRef("c1", "101"), "21")
+
+    @Test
+    fun aChosenQualityCapsTheDecisionAndTheStream() = runTest {
+        val (provider, http) = converting(movie)
+        val quality = ServerVideoQuality(8_000, 1920, 1080)
+
+        val playback = provider.preparePlayback(
+            session(),
+            ServerPlaybackRequest(file, ServerPlayerCapabilities(allowDirectPlay = false), quality = quality)
+        )
+
+        val decision = http.requests.first { it.url.encodedPath == "/video/:/transcode/universal/decision" }
+        assertEquals("8000", decision.url.queryParameter("maxVideoBitrate"))
+        assertEquals("1920x1080", decision.url.queryParameter("videoResolution"))
+        assertTrue(playback.url.contains("maxVideoBitrate=8000"))
+        assertTrue(playback.url.contains("videoResolution=1920x1080"))
+        assertEquals(quality, playback.quality)
+    }
+
+    @Test
+    fun aCodecPlexMustConvertIsOfferedAtFullQualityBeforeAndAfterConverting() = runTest {
+        for (codec in listOf("vc1", "av1", "mpeg2video")) {
+            val (provider, http) = converting(movie.replace("\"videoCodec\":\"hevc\"", "\"videoCodec\":\"$codec\"").replace("\"4k\"", "\"1080\""))
+
+            val direct = provider.preparePlayback(session(), ServerPlaybackRequest(file, ServerPlayerCapabilities()))
+            val converted = provider.preparePlayback(session(), ServerPlaybackRequest(file, ServerPlayerCapabilities(allowDirectPlay = false)))
+
+            assertEquals(ServerVideoQuality.CONVERT, direct.qualities.first())
+            assertNull(direct.quality)
+            assertEquals(direct.qualities, converted.qualities)
+            assertEquals(ServerVideoQuality.CONVERT, converted.quality)
+            assertEquals(codec, converted.sourceVideoCodec)
+            assertNull(http.requests.last().url.queryParameter("maxVideoBitrate"))
+        }
+    }
+
+    @Test
+    fun anAutomaticConversionOf4kComesDownTo1080pButAnAskedForOneDoesNot() = runTest {
+        val (provider, _) = converting(movie.replace("\"videoCodec\":\"hevc\"", "\"videoCodec\":\"av1\""))
+        val converts = ServerPlayerCapabilities(allowDirectPlay = false)
+
+        val automatic = provider.preparePlayback(session(), ServerPlaybackRequest(file, converts))
+        val asked = provider.preparePlayback(session(), ServerPlaybackRequest(file, converts, quality = ServerVideoQuality.CONVERT))
+
+        assertEquals(ServerVideoQuality(20_000, 1920, 1080), automatic.quality)
+        assertTrue(automatic.url.contains("videoResolution=1920x1080"))
+        assertEquals(ServerVideoQuality.CONVERT, asked.quality)
+        assertFalse(asked.url.contains("videoResolution"))
+    }
+
+    @Test
+    fun onlyQualitiesBelowTheFileAreOffered() {
+        fun kbps(media: MediaWire) = plexQualities(media).map { it.maxBitrateKbps }
+
+        assertEquals(
+            listOf(20_000, 12_000, 10_000, 8_000, 4_000, 3_000, 2_000, 1_500),
+            kbps(MediaWire(videoCodec = "hevc", videoResolution = "4k", bitrate = 60_000))
+        )
+        assertEquals(listOf(4_000, 3_000, 2_000, 1_500), kbps(MediaWire(videoCodec = "h264", videoResolution = "1080", bitrate = 6_000)))
+        assertEquals(listOf(null, 1_500), kbps(MediaWire(videoCodec = "mpeg2video", videoResolution = "sd", bitrate = 5_000)))
+        assertTrue(kbps(MediaWire(videoCodec = "h264", videoResolution = "720", bitrate = 1_200)).isEmpty())
+        assertTrue(kbps(MediaWire(bitrate = 6_000)).isEmpty())
     }
 }

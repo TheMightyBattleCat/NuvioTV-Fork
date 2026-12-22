@@ -240,6 +240,8 @@ internal class FakeServerProvider(
         )
     )
 
+    var qualities: List<ServerVideoQuality> = emptyList()
+
     override suspend fun preparePlayback(session: ServerSession, request: ServerPlaybackRequest): ServerPlaybackSession {
         playbackRequests += request
         playbackAddresses += session.address
@@ -259,13 +261,12 @@ internal class FakeServerProvider(
                 subtitles = emptyList(),
                 playSessionId = "ps$audio",
                 playMethod = ServerPlayMethod.TRANSCODE,
-                audioTracks = listOf(
-                    ServerTrack(index = 1, label = "English", language = "eng", selected = audio == 1),
-                    ServerTrack(index = 2, label = "Japanese", language = "jpn", selected = audio == 2)
-                ),
+                audioTracks = tracks(audio),
                 burnInSubtitles = listOf(
                     ServerTrack(index = 3, label = "English PGS", language = "eng", selected = subtitle == 3)
-                )
+                ),
+                qualities = qualities,
+                quality = request.quality
             )
         }
         if (!request.capabilities.allowDirectPlay) {
@@ -275,11 +276,15 @@ internal class FakeServerProvider(
             return ServerPlaybackSession(
                 target = request.target,
                 mediaSourceId = request.target.mediaSourceId ?: "default",
-                url = "https://fake.example/${request.target.item.itemId}/master.m3u8",
+                url = "https://fake.example/${request.target.item.itemId}/master.m3u8" +
+                    request.quality?.let { "?bitrate=${it.maxBitrateKbps}" }.orEmpty(),
                 headers = emptyMap(),
                 subtitles = emptyList(),
                 playSessionId = "transcode",
-                playMethod = ServerPlayMethod.TRANSCODE
+                playMethod = ServerPlayMethod.TRANSCODE,
+                audioTracks = tracks(request.audioStreamIndex ?: 1),
+                qualities = qualities,
+                quality = request.quality
             )
         }
         return ServerPlaybackSession(
@@ -290,9 +295,16 @@ internal class FakeServerProvider(
             subtitles = emptyList(),
             playSessionId = null,
             playMethod = ServerPlayMethod.DIRECT_PLAY,
-            transcodeOffered = offersTranscode
+            audioTracks = tracks(1),
+            transcodeOffered = offersTranscode,
+            qualities = qualities
         )
     }
+
+    private fun tracks(selected: Int) = listOf(
+        ServerTrack(index = 1, label = "English", language = "eng", selected = selected == 1),
+        ServerTrack(index = 2, label = "Japanese", language = "jpn", selected = selected == 2)
+    )
 
     override suspend fun setPlayed(session: ServerSession, itemId: String, played: Boolean) {
         synchronized(playedChanges) { playedChanges += itemId to played }

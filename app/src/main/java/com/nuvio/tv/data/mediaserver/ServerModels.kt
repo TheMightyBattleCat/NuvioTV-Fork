@@ -303,8 +303,21 @@ data class ServerPlaybackRequest(
     val target: ServerPlaybackTarget,
     val capabilities: ServerPlayerCapabilities,
     val audioStreamIndex: Int? = null,
-    val subtitleStreamIndex: Int? = null
+    val subtitleStreamIndex: Int? = null,
+    /** What the server converts to when it converts; null leaves that to the server. */
+    val quality: ServerVideoQuality? = null
 )
+
+/** A picture the server is asked to convert to. [CONVERT] converts without lowering the quality. */
+data class ServerVideoQuality(
+    val maxBitrateKbps: Int? = null,
+    val width: Int? = null,
+    val height: Int? = null
+) {
+    companion object {
+        val CONVERT = ServerVideoQuality()
+    }
+}
 
 data class ServerPlayerCapabilities(
     val allowDirectPlay: Boolean = true
@@ -327,7 +340,13 @@ class ServerPlaybackSession(
     val audioTracks: List<ServerTrack> = emptyList(),
     val burnInSubtitles: List<ServerTrack> = emptyList(),
     val transcodeReasons: List<String> = emptyList(),
-    val transcodeOffered: Boolean = false
+    val transcodeOffered: Boolean = false,
+    /** What the viewer can have this file converted to; empty when the server gives no such choice. */
+    val qualities: List<ServerVideoQuality> = emptyList(),
+    /** What this session converts to; null when it plays the original or the server decided by itself. */
+    val quality: ServerVideoQuality? = null,
+    /** The file's own video codec, also while it is converted. */
+    val sourceVideoCodec: String? = null
 ) {
     override fun toString(): String = "ServerPlaybackSession(item=${target.item.itemId}, method=$playMethod)"
 }
@@ -386,8 +405,6 @@ enum class ServerFailure {
 
 enum class ServerSignInIssue {
     WEBSITE,
-    SILO_WEBSITE,
-    SILO_JELLYFIN_OFF,
     PROFILE_NEEDED,
     PROFILE_NOT_FOUND,
     PROFILE_PIN,

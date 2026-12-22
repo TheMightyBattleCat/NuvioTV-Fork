@@ -199,8 +199,8 @@ android {
         buildConfigField("String", "PREMIUMIZE_CLIENT_ID", "\"${localProperties.getProperty("PREMIUMIZE_CLIENT_ID", "")}\"")
         buildConfigField("String", "SPONSOR_NAMES", buildConfigString(sponsorNames))
 
-        // One beta stream for this fork, including GitHub prereleases.
-        buildConfigField("String", "GITHUB_OWNER", "\"ysosrs123\"")
+        // Updates come from this fork's own releases (.github/workflows/fork-release.yml).
+        buildConfigField("String", "GITHUB_OWNER", "\"TheMightyBattleCat\"")
         buildConfigField("String", "GITHUB_REPO", "\"NuvioTV-Fork\"")
         buildConfigField("String", "GITHUB_REPO_NEW_NAME", "\"Nuvio-Arc\"")
         buildConfigField("boolean", "UPDATE_CHECK_ENABLED", "true")

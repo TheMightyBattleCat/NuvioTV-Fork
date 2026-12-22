@@ -1966,6 +1966,10 @@ private fun PlayerRuntimeController.emitStopWhenLeftPaused(progressPercent: Floa
     }
 }
 
+internal fun PlayerRuntimeController.emitBackgroundStopScrobble() {
+    emitCompletionScrobbleStop(progressPercent = currentPlaybackProgressPercent())
+}
+
 internal fun PlayerRuntimeController.emitPauseScrobbleForCurrentProgress() {
     emitAddonPlayerEvent(AddonPlayerAction.PAUSE)
     emitScrobblePause(progressPercent = currentPlaybackProgressPercent())
@@ -2075,7 +2079,7 @@ fun PlayerRuntimeController.scheduleHideControls() {
         if (_uiState.value.isPlaying && !_uiState.value.showAudioOverlay &&
             !_uiState.value.showSubtitleOverlay && !_uiState.value.showSubtitleStylePanel &&
             !_uiState.value.showSpeedDialog && !_uiState.value.showMoreDialog &&
-            !_uiState.value.showDiscTitlesDialog &&
+            !_uiState.value.showDiscTitlesDialog && !_uiState.value.showServerQualityDialog &&
             !_uiState.value.showSubtitleDelayOverlay &&
             !_uiState.value.showSubtitleTimingDialog &&
             !_uiState.value.showEpisodesPanel && !_uiState.value.showChaptersPanel && !_uiState.value.showSourcesPanel &&
@@ -2093,9 +2097,11 @@ internal fun PlayerRuntimeController.showSubtitleDelayOverlay() {
             showSubtitleDelayOverlay = true,
             showAudioOverlay = false,
             showSubtitleOverlay = false,
+            subtitleSyncPanel = null,
             showSubtitleStylePanel = false,
             showSubtitleTimingDialog = false,
-            showSpeedDialog = false
+            showSpeedDialog = false,
+            showServerQualityDialog = false
         )
     }
     scheduleHideSubtitleDelayOverlay()
@@ -2155,7 +2161,7 @@ internal fun PlayerRuntimeController.setSubtitleDelayMs(targetMs: Int, showOverl
 
     refreshActiveSubtitleTrackAfterTimingChange()
     // Remember the delay so it survives to the next session (issue #1063).
-    persistTrackPreference()
+    persistSubtitleDelaySoon()
 
     if (!showOverlay || keepInlineInSubtitleOverlay) {
         hideSubtitleDelayOverlayJob?.cancel()
@@ -2190,7 +2196,7 @@ internal fun PlayerRuntimeController.schedulePauseOverlay() {
         delay(pauseOverlayDelayMs)
         val s = _uiState.value
         val anyPanelOpen = s.showSubtitleOverlay || s.showSubtitleStylePanel ||
-            s.showSpeedDialog || s.showDiscTitlesDialog || s.showMoreDialog || s.showEpisodesPanel || s.showChaptersPanel ||
+            s.showSpeedDialog || s.showDiscTitlesDialog || s.showServerQualityDialog || s.showMoreDialog || s.showEpisodesPanel || s.showChaptersPanel ||
             s.showSourcesPanel || s.showAudioOverlay || s.showStreamInfoOverlay ||
             s.showSubtitleTimingDialog || s.showSubtitleDelayOverlay || s.showPartyPanel
         if (!s.isPlaying && s.pauseOverlayEnabled && s.error == null && !anyPanelOpen) {
@@ -2385,6 +2391,7 @@ fun PlayerRuntimeController.onEvent(
     }
     when (event) {
         is PlayerEvent.AiSubtitles -> onAiSubtitleEvent(event)
+        is PlayerEvent.SpeechSubtitles -> onSpeechSubtitleEvent(event)
         PlayerEvent.OnPlayPause, is PlayerEvent.OnSetPlaybackPaused -> {
             if (finishSeekSettle(seek = true, reason = "ok")) return
             // A play/pause press during a held scrub is the user's own choice from here on.
@@ -2775,6 +2782,7 @@ fun PlayerRuntimeController.onEvent(
         }
         PlayerEvent.OnOpenSubtitleSyncPanel -> openSubtitleSyncPanel()
         PlayerEvent.OnDismissSubtitleSyncPanel -> _uiState.update { it.copy(subtitleSyncPanel = null) }
+        PlayerEvent.OnHideSubtitleSyncMarker -> _uiState.update { it.copy(subtitleSyncMarkerUrl = null) }
         is PlayerEvent.OnApplySubtitleSyncAction -> applySubtitleSyncAction(event.action)
         PlayerEvent.OnShowSubtitleOverlay -> {
             _uiState.update {
@@ -2944,6 +2952,7 @@ fun PlayerRuntimeController.onEvent(
                     showSubtitleTimingDialog = false,
                     showSpeedDialog = false,
                     showDiscTitlesDialog = false,
+                    showServerQualityDialog = false,
                     showSubtitleDelayOverlay = false,
                     showMoreDialog = false
                 )
@@ -2960,6 +2969,16 @@ fun PlayerRuntimeController.onEvent(
             }
             loadDiscTitleLanguages()
         }
+        PlayerEvent.OnShowServerQuality -> {
+            _uiState.update {
+                it.copy(
+                    showServerQualityDialog = it.serverQuality != null,
+                    showMoreDialog = false,
+                    showControls = true
+                )
+            }
+        }
+        is PlayerEvent.OnSelectServerQuality -> selectServerQuality(event.quality)
         is PlayerEvent.OnSelectDiscTitle -> selectDiscTitle(event.name)
         PlayerEvent.OnRetry -> {
             cancelStreamFallback()

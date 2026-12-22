@@ -23,6 +23,6 @@ internal fun openPanel(s: PlayerUiState): String? = when {
     s.showEpisodesPanel -> "episodes"
     s.showChaptersPanel -> "chapters"
     s.showPartyPanel -> "watch party"
-    s.showSpeedDialog || s.showMoreDialog -> "more"
+    s.showSpeedDialog || s.showServerQualityDialog || s.showMoreDialog -> "more"
     else -> null
 }

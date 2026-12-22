@@ -1,5 +1,6 @@
 package com.nuvio.tv.ui.screens.player
 
+import com.nuvio.tv.data.mediaserver.ServerVideoQuality
 import com.nuvio.tv.data.repository.PlaybackIssueViewerChoices
 import com.nuvio.tv.domain.model.SubtitleFont
 import com.nuvio.tv.data.local.PlayerControlsHide
@@ -49,7 +50,25 @@ sealed interface PostPlayMode {
         val searching: Boolean = false,
         val sourceName: String? = null,
         val countdownSec: Int? = null,
-    ) : PostPlayMode
+        /** The countdown has run out while the source is still being found or prepared. */
+        val gettingReady: Boolean = false,
+    ) : PostPlayMode {
+        val statusLine: AutoPlayStatusLine get() = when {
+            searching && gettingReady -> AutoPlayStatusLine.GettingReady
+            searching && countdownSec != null -> AutoPlayStatusLine.PlayingInFinding(countdownSec)
+            searching -> AutoPlayStatusLine.Finding
+            !sourceName.isNullOrBlank() && countdownSec != null -> AutoPlayStatusLine.PlayingVia(sourceName, countdownSec)
+            else -> AutoPlayStatusLine.None
+        }
+    }
+
+    sealed interface AutoPlayStatusLine {
+        data object Finding : AutoPlayStatusLine
+        data class PlayingInFinding(val seconds: Int) : AutoPlayStatusLine
+        data object GettingReady : AutoPlayStatusLine
+        data class PlayingVia(val sourceName: String, val seconds: Int) : AutoPlayStatusLine
+        data object None : AutoPlayStatusLine
+    }
 
     data class StillWatching(
         override val nextEpisode: NextEpisodeInfo,
@@ -120,6 +139,8 @@ data class PlayerUiState(
     val serverAudioTracks: List<TrackInfo> = emptyList(),
     val serverSubtitleTracks: List<TrackInfo> = emptyList(),
     val isServerStream: Boolean = false,
+    /** The qualities the server can convert this title to; null when it offers none. */
+    val serverQuality: ServerQualityState? = null,
     val subtitleTracks: List<TrackInfo> = emptyList(),
     val selectedAudioTrackIndex: Int = -1,
     val selectedSubtitleTrackIndex: Int = -1,
@@ -137,6 +158,7 @@ data class PlayerUiState(
     val showSubtitleOverlay: Boolean = false,
     val showSubtitleStylePanel: Boolean = false,
     val subtitleSyncPanel: SubtitleSyncPanelState? = null,
+    val subtitleSyncMarkerUrl: String? = null,
     val showSubtitleTimingDialog: Boolean = false,
     val showSubtitleDelayOverlay: Boolean = false,
     val subtitleDelayMs: Int = 0,
@@ -148,6 +170,7 @@ data class PlayerUiState(
     val subtitleAutoSyncLoadedTrackKey: String? = null,
     val showSpeedDialog: Boolean = false,
     val showDiscTitlesDialog: Boolean = false,
+    val showServerQualityDialog: Boolean = false,
     /** A Blu-ray's titles, when the stream is one clip of a disc with more than one. */
     val discTitles: List<DiscTitle> = emptyList(),
     val currentDiscTitle: String? = null,
@@ -202,6 +225,7 @@ data class PlayerUiState(
     val deadSourceStreamUrls: Set<String> = emptySet(),
     val sourceSelectedAddonFilter: String? = null, // null means "All"
     val sourceFilteredStreams: List<Stream> = emptyList(),
+    val sourceListView: com.nuvio.tv.ui.screens.stream.StreamListView = com.nuvio.tv.ui.screens.stream.StreamListView(),
     val sourceAvailableAddons: List<String> = emptyList(),
     val sourceChips: List<SourceChipItem> = emptyList(),
     val showFileSizeBadges: Boolean = true,
@@ -297,7 +321,8 @@ data class PlayerUiState(
     val controlLayout: com.nuvio.tv.data.local.PlayerControlLayout? = null,
     val isLive: Boolean = false,
     val playerNotice: String? = null,
-    val aiSubtitles: AiSubtitleUi = AiSubtitleUi()
+    val aiSubtitles: AiSubtitleUi = AiSubtitleUi(),
+    val speechSubtitles: SpeechSubtitlesUi = SpeechSubtitlesUi()
 ) {
     /** Subtitle style to render with, after applying the HDR override for the current video. */
     val effectiveSubtitleStyle: SubtitleStyleSettings
@@ -421,6 +446,7 @@ sealed class PlayerEvent {
     data object OnDisableSubtitlesQuietly : PlayerEvent()
     data object OnOpenSubtitleSyncPanel : PlayerEvent()
     data object OnDismissSubtitleSyncPanel : PlayerEvent()
+    data object OnHideSubtitleSyncMarker : PlayerEvent()
     data class OnApplySubtitleSyncAction(val action: SubtitleSyncAction) : PlayerEvent()
     data class OnSelectAddonSubtitle(val subtitle: Subtitle, val openPanel: Boolean = true) : PlayerEvent()
     data class OnSetPlaybackSpeed(val speed: Float) : PlayerEvent()
@@ -440,6 +466,9 @@ sealed class PlayerEvent {
     data class OnResetSubtitleDelay(val showOverlay: Boolean = true) : PlayerEvent()
     data object OnShowSpeedDialog : PlayerEvent()
     data object OnShowDiscTitles : PlayerEvent()
+    data object OnShowServerQuality : PlayerEvent()
+    /** Null is the original file. */
+    data class OnSelectServerQuality(val quality: ServerVideoQuality?) : PlayerEvent()
     data class OnSelectDiscTitle(val name: String) : PlayerEvent()
     data object OnShowMoreDialog : PlayerEvent()
     data object OnDismissMoreDialog : PlayerEvent()
@@ -522,6 +551,13 @@ sealed class PlayerEvent {
             val change: (com.nuvio.tv.core.aitranslate.SecondSubtitleStyle) -> com.nuvio.tv.core.aitranslate.SecondSubtitleStyle
         ) : AiSubtitles()
     }
+
+    sealed class SpeechSubtitles : PlayerEvent() {
+        data object Select : SpeechSubtitles()
+        data class Download(val agreed: Boolean) : SpeechSubtitles()
+        data object CancelDownload : SpeechSubtitles()
+        data object Stop : SpeechSubtitles()
+    }
 }
 
 data class ParentalWarning(
@@ -576,6 +612,13 @@ data class StreamInfoData(
 )
 
 /** A title of a Blu-ray disc: one of its playlists. */
+data class ServerQualityState(
+    val options: List<ServerVideoQuality>,
+    val current: ServerVideoQuality?,
+    val playsOriginal: Boolean,
+    val sourceCodec: String?
+)
+
 data class DiscTitle(
     val name: String,
     val durationMs: Long,

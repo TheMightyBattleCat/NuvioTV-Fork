@@ -8,6 +8,7 @@ import com.nuvio.tv.R
 import com.nuvio.tv.data.mediaserver.ServerPlayMethod
 import com.nuvio.tv.data.mediaserver.ServerPlaybackSession
 import com.nuvio.tv.data.mediaserver.ServerTrack
+import com.nuvio.tv.data.mediaserver.ServerVideoQuality
 import com.nuvio.tv.data.mediaserver.labelRes
 import com.nuvio.tv.data.mediaserver.newerServerResume
 import com.nuvio.tv.data.mediaserver.readableTranscodeReason
@@ -204,8 +205,48 @@ internal val PlayerRuntimeController.isServerDirectPlay: Boolean
  * to the normal failover.
  */
 internal fun PlayerRuntimeController.tryServerFallback(error: PlaybackException): Boolean {
+    if (!serverPlayback.canFallback(currentStreamUrl)) return false
+    convertOnServer {
+        _uiState.update { it.copy(isBuffering = false) }
+        val listener = currentExoPlayerListener
+        if (listener != null) {
+            listener.onPlayerError(error)
+        } else {
+            _uiState.update {
+                it.copy(
+                    error = error.toDisplayMessage(context),
+                    showLoadingOverlay = false,
+                    showPauseOverlay = false
+                )
+            }
+        }
+    }
+    return true
+}
+
+/**
+ * This device cannot decode the video (VC-1, AV1 and the like) and the server can convert it: the server is asked
+ * first, since MPV's software decoder stutters on small boxes. MPV still takes over when the server refuses.
+ */
+internal fun PlayerRuntimeController.tryServerConversionBeforeMpv(reason: String): Boolean {
+    val url = currentStreamUrl
+    if (serverConversionPendingUrl == url) return true
+    if (url == serverOriginalChosenUrl || !serverPlayback.canFallback(url)) return false
+    val session = serverPlayback.session(url) ?: return false
+    if (ServerVideoQuality.CONVERT !in session.qualities) return false
+    Log.i(PlayerRuntimeController.TAG, "FORMAT_FALLBACK: asking the server to convert ${session.sourceVideoCodec} ($reason)")
+    serverConversionPendingUrl = url
+    convertOnServer {
+        serverConversionPendingUrl = null
+        if (switchToMpvForUnsupportedFormat(reason)) return@convertOnServer
+        _uiState.update { it.copy(isBuffering = false, showLoadingOverlay = false) }
+        _exoPlayer?.playerError?.let { currentExoPlayerListener?.onPlayerError(it) }
+    }
+    return true
+}
+
+private fun PlayerRuntimeController.convertOnServer(onRefused: () -> Unit) {
     val failedUrl = currentStreamUrl
-    if (!serverPlayback.canFallback(failedUrl)) return false
     val positionMs = _exoPlayer?.currentPosition?.takeIf { it > 0L }
         ?: _playbackTimeline.value.currentPosition.takeIf { it > 0L }
         ?: _uiState.value.pendingSeekPosition
@@ -222,21 +263,34 @@ internal fun PlayerRuntimeController.tryServerFallback(error: PlaybackException)
             restartServerSession(session, positionMs)
             return@launch
         }
-        _uiState.update { it.copy(isBuffering = false) }
-        val listener = currentExoPlayerListener
-        if (listener != null) {
-            listener.onPlayerError(error)
-        } else {
-            _uiState.update {
-                it.copy(
-                    error = error.toDisplayMessage(context),
-                    showLoadingOverlay = false,
-                    showPauseOverlay = false
-                )
+        onRefused()
+    }.also { job ->
+        job.invokeOnCompletion { if (serverConversionPendingUrl == failedUrl) serverConversionPendingUrl = null }
+    }
+}
+
+/** Plays the title at [quality], converted by the server, or its original file when null. */
+internal fun PlayerRuntimeController.selectServerQuality(quality: ServerVideoQuality?) {
+    val state = _uiState.value
+    _uiState.update { it.copy(showServerQualityDialog = false) }
+    scheduleHideControls()
+    val choices = state.serverQuality ?: return
+    if (if (quality == null) choices.playsOriginal else !choices.playsOriginal && quality == choices.current) return
+    // The player's audio tracks are the file's own only while it plays directly, and match the server's one for one.
+    val playingAudio = state.selectedAudioTrackIndex.takeIf {
+        choices.playsOriginal && it >= 0 && serverPlayback.session(currentStreamUrl)?.audioTracks?.size == state.audioTracks.size
+    }
+    restartServerStream(R.string.player_quality_failed) { url ->
+        serverPlayback.switchQuality(url, quality, playingAudio)?.also { session ->
+            if (playingAudio != null) serverAudioChosenByUser = true
+            serverOriginalChosenUrl = session.url.takeIf { quality == null }
+            // The original has the same address as before, so its earlier move to MPV must not count against it.
+            if (quality == null) {
+                mpvFormatFallbackStreamUrls.remove(session.url)
+                mpvSoftwareDecodeStreamUrls.remove(session.url)
             }
         }
     }
-    return true
 }
 
 internal fun PlayerRuntimeController.selectServerAudio(index: Int) {
@@ -284,6 +338,10 @@ private fun PlayerRuntimeController.restartServerStream(
 }
 
 private fun PlayerRuntimeController.restartServerSession(session: ServerPlaybackSession, positionMs: Long) {
+    // MPV only stood in for a file ExoPlayer could not decode; the converted one goes back to the chosen player.
+    if (session.playMethod != ServerPlayMethod.DIRECT_PLAY && currentStreamUrl in mpvFormatFallbackStreamUrls) {
+        runtimeInternalPlayerEngineOverride = null
+    }
     currentStreamUrl = session.url
     currentHeaders = session.headers
     currentClearKeys = null
@@ -293,7 +351,9 @@ private fun PlayerRuntimeController.restartServerSession(session: ServerPlayback
         responseHeaders = emptyMap()
     )
     currentStreamResponseHeaders = emptyMap()
-    streamSubtitles = session.subtitles + streamSubtitles.filterNot { it.id.startsWith("${session.mediaSourceId}:") }
+    val sessionSubtitleIds = session.subtitles.mapTo(HashSet()) { it.id }
+    streamSubtitles = session.subtitles +
+        streamSubtitles.filterNot { it.id.startsWith("${session.mediaSourceId}:") || it.id in sessionSubtitleIds }
     hasRetriedCurrentStreamAfter416 = false
     hasRetriedCurrentStreamAfterUnexpectedNpe = false
     hasRetriedCurrentStreamAfterMediaPeriodHolderCrash = false
@@ -306,14 +366,21 @@ private fun PlayerRuntimeController.restartServerSession(session: ServerPlayback
 private fun PlayerRuntimeController.refreshServerTracks() {
     val audioTracks = serverPlayback.audioTracks(reportedServerUrl).map { it.toTrackInfo() }
     val subtitleTracks = serverPlayback.burnInSubtitles(reportedServerUrl).map { it.toTrackInfo() }
+    val quality = serverPlayback.session(reportedServerUrl)?.qualityState()
     _uiState.update {
         it.copy(
+            serverQuality = quality,
+            showServerQualityDialog = it.showServerQualityDialog && quality != null,
             serverAudioTracks = audioTracks,
             serverSubtitleTracks = subtitleTracks,
             isServerStream = reportedServerUrl != null
         )
     }
     if (!serverAudioChosenByUser) applyPreferredServerAudio(audioTracks)
+}
+
+private fun ServerPlaybackSession.qualityState(): ServerQualityState? = qualities.takeIf { it.isNotEmpty() }?.let {
+    ServerQualityState(it, quality, playMethod == ServerPlayMethod.DIRECT_PLAY, sourceVideoCodec)
 }
 
 private fun ServerTrack.toTrackInfo() = TrackInfo(index = index, name = label, language = language, isSelected = selected)

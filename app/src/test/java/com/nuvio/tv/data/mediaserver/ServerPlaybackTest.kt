@@ -511,6 +511,67 @@ class ServerPlaybackTest {
         assertTrue(harness.playback.isServerSource(url))
     }
 
+    private val eightMbps = ServerVideoQuality(8_000, 1920, 1080)
+    private val threeMbps = ServerVideoQuality(3_000, 1280, 720)
+
+    @Test
+    fun theViewerLowersTheQualityAndGoesBackToTheOriginal() = runBlocking {
+        val provider = FakeServerProvider(offersTranscode = true).apply { qualities = listOf(eightMbps, threeMbps) }
+        val harness = harness(provider)
+        val playback = harness.playback
+        val direct = playback.prepare(ServerPlaybackTarget(ServerItemRef(harness.connection.id, "7"), "src-7"))
+
+        val eight = playback.switchQuality(direct.url, eightMbps, playingAudio = 1)!!
+        assertEquals(eightMbps, eight.quality)
+        assertEquals(2, provider.playbackRequests.last().audioStreamIndex)
+        assertFalse(playback.isServerSource(direct.url))
+
+        val three = playback.switchQuality(eight.url, threeMbps)!!
+        assertEquals(threeMbps, provider.playbackRequests.last().quality)
+        assertEquals(2, provider.playbackRequests.last().audioStreamIndex)
+
+        val original = playback.switchQuality(three.url, null)!!
+        assertEquals(ServerPlayMethod.DIRECT_PLAY, original.playMethod)
+        assertTrue(provider.playbackRequests.last().capabilities.allowDirectPlay)
+        assertNull(provider.playbackRequests.last().quality)
+        assertTrue(playback.isServerSource(original.url))
+    }
+
+    @Test
+    fun theChosenQualitySurvivesAudioAndSubtitleSwitches() = runBlocking {
+        val provider = FakeServerProvider(transcodes = true).apply { qualities = listOf(threeMbps) }
+        val harness = harness(provider)
+        val playback = harness.playback
+        val first = playback.prepare(ServerPlaybackTarget(ServerItemRef(harness.connection.id, "42"), "src-42"))
+        val lowered = playback.switchQuality(first.url, threeMbps)!!
+
+        val audio = playback.switchAudio(lowered.url, 2)!!
+        assertEquals(threeMbps, provider.playbackRequests.last().quality)
+        playback.switchSubtitle(audio.url, 3)!!
+        assertEquals(threeMbps, provider.playbackRequests.last().quality)
+    }
+
+    @Test
+    fun aRefusedQualityKeepsTheCurrentSession() = runBlocking {
+        val provider = FakeServerProvider(offersTranscode = true, transcodeFailure = ServerFailure.UNSUPPORTED)
+            .apply { qualities = listOf(threeMbps) }
+        val harness = harness(provider)
+        val direct = harness.playback.prepare(ServerPlaybackTarget(ServerItemRef(harness.connection.id, "7"), "src-7"))
+
+        assertNull(harness.playback.switchQuality(direct.url, threeMbps))
+        assertTrue(harness.playback.isServerSource(direct.url))
+    }
+
+    @Test
+    fun aServerWithoutQualitiesIsNeverAskedForOne() = runBlocking {
+        val provider = FakeServerProvider(offersTranscode = true)
+        val harness = harness(provider)
+        val direct = harness.playback.prepare(ServerPlaybackTarget(ServerItemRef(harness.connection.id, "7"), "src-7"))
+
+        assertNull(harness.playback.switchQuality(direct.url, threeMbps))
+        assertEquals(1, provider.playbackRequests.size)
+    }
+
     private suspend fun Harness.withAlternate(away: String) {
         provider.locations[away] = ServerLocation(away, "server-1")
         assertEquals(AlternateAddressResult.SAVED, repository.setAlternateAddress(connection.id, away))

@@ -40,6 +40,7 @@ import com.nuvio.tv.data.mediaserver.ServerTitle
 import com.nuvio.tv.data.mediaserver.ServerTitleQuery
 import com.nuvio.tv.data.mediaserver.ServerTrack
 import com.nuvio.tv.data.mediaserver.ServerUserState
+import com.nuvio.tv.data.mediaserver.ServerVideoQuality
 import com.nuvio.tv.data.mediaserver.mediabrowser.MediaBrowserClient
 import com.nuvio.tv.data.mediaserver.mediabrowser.ServerClientIdentity
 import com.nuvio.tv.data.mediaserver.mediabrowser.buildUrl
@@ -396,6 +397,7 @@ class PlexProvider internal constructor(
             ServerTrack(stream.id.toInt(), stream.label(), stream.languageCode, selected)
         }
         val target = ServerPlaybackTarget(request.target.item, part.id.toString())
+        val qualities = plexQualities(media)
         val playback = if (request.capabilities.allowDirectPlay) {
             val url = buildUrl(session.address, part.key.ifBlank { "/library/parts/${part.id}/file" })
             checkReadable(session, url, token)
@@ -408,10 +410,13 @@ class PlexProvider internal constructor(
                 playSessionId = playSession,
                 playMethod = ServerPlayMethod.DIRECT_PLAY,
                 audioTracks = audioTracks,
-                transcodeOffered = true
+                transcodeOffered = true,
+                qualities = qualities,
+                sourceVideoCodec = media.videoCodec
             )
         } else {
-            val query = transcodeQuery(item, mediaIndex, playSession, request.subtitleStreamIndex != null)
+            val quality = request.quality ?: automaticQuality(media, qualities)
+            val query = transcodeQuery(item, mediaIndex, playSession, request.subtitleStreamIndex != null, quality)
             val decision = decide(session, query, headers)
             val method = if (decision.transcodeDecisionText.isNullOrBlank() && decision.directPlayDecisionText != null) {
                 ServerPlayMethod.DIRECT_STREAM
@@ -433,7 +438,10 @@ class PlexProvider internal constructor(
                 },
                 transcodeReasons = listOfNotNull(decision.transcodeDecisionText, decision.generalDecisionText)
                     .filter { it.isNotBlank() }
-                    .distinct()
+                    .distinct(),
+                qualities = qualities,
+                quality = quality,
+                sourceVideoCodec = media.videoCodec
             )
         }
         dropUnstartedPlays()
@@ -496,7 +504,13 @@ class PlexProvider internal constructor(
         return container
     }
 
-    private fun transcodeQuery(item: MetadataWire, mediaIndex: Int, playSession: String, subtitles: Boolean): Map<String, String?> = mapOf(
+    private fun transcodeQuery(
+        item: MetadataWire,
+        mediaIndex: Int,
+        playSession: String,
+        subtitles: Boolean,
+        quality: ServerVideoQuality?
+    ): Map<String, String?> = mapOf(
         "path" to item.key.ifBlank { "$METADATA_PATH/${item.ratingKey}" },
         "mediaIndex" to mediaIndex.toString(),
         "partIndex" to "0",
@@ -511,7 +525,9 @@ class PlexProvider internal constructor(
         "session" to playSession,
         "X-Plex-Session-Identifier" to playSession,
         "copyts" to "1",
-        "hasMDE" to "1"
+        "hasMDE" to "1",
+        "maxVideoBitrate" to quality?.maxBitrateKbps?.toString(),
+        "videoResolution" to quality?.width?.let { width -> quality.height?.let { "${width}x$it" } }
     )
 
     /** Plex keeps the chosen audio and subtitle on the file for the user; both are set before asking for a stream. */
@@ -784,6 +800,47 @@ class PlexProvider internal constructor(
             else -> "${channels}ch"
         }
     }
+}
+
+/** The video codecs [PlexProvider.PROFILE_EXTRA] lets Plex pass on untouched; it converts every other one. */
+private val PLEX_COPIED_VIDEO_CODECS = setOf("h264", "hevc")
+
+/** Plex's own steps. */
+private val PLEX_QUALITY_STEPS = listOf(
+    ServerVideoQuality(20_000, 1920, 1080),
+    ServerVideoQuality(12_000, 1920, 1080),
+    ServerVideoQuality(10_000, 1920, 1080),
+    ServerVideoQuality(8_000, 1920, 1080),
+    ServerVideoQuality(4_000, 1280, 720),
+    ServerVideoQuality(3_000, 1280, 720),
+    ServerVideoQuality(2_000, 1280, 720),
+    ServerVideoQuality(1_500, 720, 480)
+)
+
+/**
+ * The steps below what [media] already is. A codec Plex has to convert anyway (VC-1, AV1, MPEG-2) can also be
+ * converted at full quality; H.264 and HEVC would only be copied, so for them that choice is left out.
+ */
+internal fun plexQualities(media: MediaWire): List<ServerVideoQuality> {
+    val codec = media.videoCodec?.trim()?.lowercase()?.takeIf { it.isNotEmpty() } ?: return emptyList()
+    val bitrate = media.bitrate?.takeIf { it > 0 }
+    val lines = ServerMediaFacts.lines(media.videoResolution) ?: ServerMediaFacts.lines(media.width, media.height)
+    val lower = PLEX_QUALITY_STEPS.filter { step ->
+        (bitrate == null || step.maxBitrateKbps!! < bitrate) &&
+            (lines == null || step.height!! <= maxOf(lines, PLEX_QUALITY_STEPS.last().height!!))
+    }
+    return if (codec in PLEX_COPIED_VIDEO_CODECS) lower else listOf(ServerVideoQuality.CONVERT) + lower
+}
+
+/**
+ * What a conversion nobody picked a quality for uses. Converted 4K would come out as 4K H.264, which few TV chips
+ * decode, so it is brought down to 1080p. Null when Plex can pass the video on as it is.
+ */
+private fun automaticQuality(media: MediaWire, qualities: List<ServerVideoQuality>): ServerVideoQuality? {
+    if (ServerVideoQuality.CONVERT !in qualities) return null
+    val lines = ServerMediaFacts.lines(media.videoResolution) ?: ServerMediaFacts.lines(media.width, media.height)
+    if (lines == null || lines <= 1080) return ServerVideoQuality.CONVERT
+    return qualities.firstOrNull { it.maxBitrateKbps != null } ?: ServerVideoQuality.CONVERT
 }
 
 private fun MediaWire.label(): String = when {

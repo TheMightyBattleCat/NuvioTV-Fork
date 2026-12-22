@@ -76,6 +76,7 @@ internal fun playerControlLabel(action: PlayerControlAction, playing: Boolean = 
     PlayerControlAction.SOURCES -> R.string.cd_sources
     PlayerControlAction.MORE -> R.string.player_more_short
     PlayerControlAction.SPEED -> R.string.cd_playback_speed
+    PlayerControlAction.QUALITY -> R.string.player_quality_title
     PlayerControlAction.ASPECT -> R.string.cd_aspect_ratio
     PlayerControlAction.EXTERNAL -> R.string.cd_open_external_player
     PlayerControlAction.ENGINE -> R.string.cd_switch_player_engine
@@ -96,6 +97,7 @@ internal fun playerControlIcon(action: PlayerControlAction, playing: Boolean): I
     PlayerControlAction.SOURCES -> Icons.Default.Cloud
     PlayerControlAction.MORE -> Icons.Default.MoreHoriz
     PlayerControlAction.SPEED -> Icons.Default.Speed
+    PlayerControlAction.QUALITY -> Icons.Default.HighQuality
     PlayerControlAction.ASPECT -> Icons.Default.AspectRatio
     PlayerControlAction.EXTERNAL -> Icons.AutoMirrored.Filled.OpenInNew
     PlayerControlAction.ENGINE -> Icons.Default.SwapHoriz
@@ -127,12 +129,18 @@ private fun actionCallback(action: PlayerControlAction, actions: V2PlayerActions
     PlayerControlAction.SOURCES -> actions.sources
     PlayerControlAction.MORE -> actions.more
     PlayerControlAction.SPEED -> actions.speed
+    PlayerControlAction.QUALITY -> actions.quality
     PlayerControlAction.ASPECT -> actions.aspect
     PlayerControlAction.EXTERNAL -> actions.external
     PlayerControlAction.ENGINE -> actions.engine
     PlayerControlAction.REPORT -> actions.report
     PlayerControlAction.WATCH_PARTY -> actions.party
     PlayerControlAction.INFO -> actions.info
+}
+
+internal fun playerControlHold(action: PlayerControlAction, actions: V2PlayerActions): (() -> Unit)? = when (action) {
+    PlayerControlAction.SUBTITLES -> actions.subtitlesHold
+    else -> null
 }
 
 @Composable
@@ -177,7 +185,7 @@ internal fun PlayerCustomControls(
     } else 8.dp
     val panelVisible = state.showStreamInfoOverlay || state.showEpisodesPanel || state.showChaptersPanel ||
         state.showSourcesPanel || state.showAudioOverlay || state.showSubtitleOverlay || state.showSubtitleStylePanel ||
-        state.showSubtitleTimingDialog || state.showSubtitleDelayOverlay || state.showSpeedDialog ||
+        state.showSubtitleTimingDialog || state.showSubtitleDelayOverlay || state.showSpeedDialog || state.showServerQualityDialog ||
         state.showPartyPanel || state.postPlayMode is PostPlayMode.StillWatching
     LaunchedEffect(focus.requestGeneration, layout, deckAvailable, state.showMoreDialog, hasSeekTimeline, panelVisible) {
         if (focus.requestGeneration == 0) return@LaunchedEffect
@@ -257,6 +265,7 @@ internal fun PlayerCustomControls(
                     },
                     upFocus = if (hasSeekTimeline) progressFocus else progressUpFocus ?: containerFocus,
                     onBottom = actions.hide, onClick = ::invoke,
+                    onLongClick = { playerControlHold(it, actions) },
                     onFocused = { focus.lastFocused = it; actions.interaction() }, modifier = Modifier.weight(1f))
             }
             if (reportCodeVisible && !state.playbackIssueReportId.isNullOrBlank()) Text(
