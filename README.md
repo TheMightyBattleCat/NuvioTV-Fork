@@ -3,8 +3,8 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/ysosrs123/NuvioTV-Fork/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/ysosrs123/NuvioTV-Fork?include_prereleases&label=latest&style=flat-square"></a>
-  <a href="https://github.com/ysosrs123/NuvioTV-Fork/releases"><img alt="Downloads" src="https://img.shields.io/github/downloads/ysosrs123/NuvioTV-Fork/total?style=flat-square"></a>
+  <a href="https://github.com/TheMightyBattleCat/NuvioTV-Fork/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/TheMightyBattleCat/NuvioTV-Fork?include_prereleases&label=latest&style=flat-square"></a>
+  <a href="https://github.com/TheMightyBattleCat/NuvioTV-Fork/releases"><img alt="Downloads" src="https://img.shields.io/github/downloads/TheMightyBattleCat/NuvioTV-Fork/total?style=flat-square"></a>
   <a href="./LICENSE"><img alt="Licence" src="https://img.shields.io/badge/licence-GPL--3.0-blue?style=flat-square"></a>
   <a href="https://www.reddit.com/r/NuvioForks/"><img alt="r/NuvioForks" src="https://img.shields.io/badge/chat-r%2FNuvioForks-orange?style=flat-square"></a>
 </p>
@@ -24,14 +24,14 @@ Nuvio Arc is a media player. It doesn't host, provide or link to any content. Yo
 
 It installs next to the official Nuvio, and tells you when a new release is out.
 
-| Your box | [Downloader](https://www.aftvnews.com/downloader/) code | Direct download |
-|---|:--:|---|
-| **32-bit:** Fire TV Stick, Chromecast with Google TV, Xiaomi, Onn and many other Google TV boxes | **`2764920`** | [32-bit APK](https://github.com/ysosrs123/NuvioTV-Fork/releases/latest/download/app-full-armeabi-v7a-release.apk) |
-| **64-bit:** Nvidia Shield, Ugoos | **`4993875`** | [64-bit APK](https://github.com/ysosrs123/NuvioTV-Fork/releases/latest/download/app-full-arm64-v8a-release.apk) |
+| Your box | Download |
+|---|---|
+| **32-bit:** Fire TV Stick, Chromecast with Google TV, Xiaomi, Onn and many other Google TV boxes | [32-bit APK](https://github.com/TheMightyBattleCat/NuvioTV-Fork/releases/latest/download/app-full-armeabi-v7a-release.apk) |
+| **64-bit:** Nvidia Shield, Ugoos | [64-bit APK](https://github.com/TheMightyBattleCat/NuvioTV-Fork/releases/latest/download/app-full-arm64-v8a-release.apk) |
 
 1. Install **Downloader** by AFTVnews from your box's app store.
 2. Allow it to install unknown apps in your box's settings.
-3. Open Downloader, type the code and press Go.
+3. Open Downloader, enter the download link for your box and press Go.
 4. Press Install when the download finishes.
 
 Not sure which one? Many boxes run a 32-bit system even with a 64-bit chip. Try 64-bit first. If it says the app isn't compatible, use 32-bit.

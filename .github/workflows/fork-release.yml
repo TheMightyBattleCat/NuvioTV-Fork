@@ -1,0 +1,165 @@
+name: Fork release
+
+# Merges each new upstream release into this fork, then tests, builds and publishes it here.
+# Also publishes when this fork's own code changes on main.
+on:
+  schedule:
+    - cron: "23 * * * *"
+  push:
+    branches: [main]
+    paths-ignore: ["**.md", "docs/**"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: fork-release
+  cancel-in-progress: false
+
+env:
+  GH_REPO: ${{ github.repository }}
+  APK_DIR: app/build/outputs/apk/full/release
+  APP_ID_SUFFIX: .custom
+
+jobs:
+  release:
+    if: github.repository == 'TheMightyBattleCat/NuvioTV-Fork' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - name: Check out main
+        uses: actions/checkout@v6
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Merge the latest upstream release
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FORCE: ${{ github.event_name == 'workflow_dispatch' || github.run_attempt > 1 }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          bash scripts/fork-release-plan.sh
+
+      - name: Check the secrets are set
+        if: steps.plan.outputs.build == 'true'
+        env:
+          KEYSTORE: ${{ secrets.FORK_KEYSTORE_BASE64 }}
+          DEPLOY_KEY: ${{ secrets.FORK_DEPLOY_KEY }}
+        run: |
+          if [[ -z "$KEYSTORE" || -z "$DEPLOY_KEY" ]]; then
+            echo "::error::Add the FORK_KEYSTORE_BASE64 and FORK_DEPLOY_KEY repository secrets."
+            exit 1
+          fi
+
+      - name: Set up Java
+        if: steps.plan.outputs.build == 'true'
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Set up Gradle
+        if: steps.plan.outputs.build == 'true'
+        uses: gradle/actions/setup-gradle@v6
+
+      - name: Prepare the build
+        if: steps.plan.outputs.build == 'true'
+        env:
+          LOCAL_PROPERTIES_BASE64: ${{ secrets.LOCAL_PROPERTIES_BASE64 }}
+        run: |
+          # Optional secret with service keys such as TRAKT_CLIENT_ID.
+          printf '%s' "$LOCAL_PROPERTIES_BASE64" | base64 --decode > local.properties
+          sed -i -E '/^[[:space:]]*(sdk\.dir|NUVIO_RELEASE_[A-Z_]+|DOVI_LIBDOVI_PREBUILT_ROOT)[[:space:]]*=/d' local.properties
+          printf '\nDOVI_LIBDOVI_PREBUILT_ROOT=DV7/libdovi\n' >> local.properties
+          python3 -m unittest discover -s tests -p 'usenet_prebuilts_test.py'
+          python3 native/usenet/scripts/fetch_prebuilts.py
+          python3 native/usenet/scripts/check_prebuilts.py
+
+      - name: Test and build
+        if: steps.plan.outputs.build == 'true'
+        env:
+          KEYSTORE_BASE64: ${{ secrets.FORK_KEYSTORE_BASE64 }}
+          NUVIO_RELEASE_STORE_FILE: ${{ runner.temp }}/fork.keystore
+          NUVIO_RELEASE_KEY_ALIAS: androiddebugkey
+          NUVIO_RELEASE_KEY_PASSWORD: android
+          NUVIO_RELEASE_STORE_PASSWORD: android
+          TAG: ${{ steps.plan.outputs.tag }}
+          VERSION_CODE: ${{ steps.plan.outputs.version_code }}
+        run: |
+          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$NUVIO_RELEASE_STORE_FILE"
+          ./gradlew :app:testFullReleaseUnitTest \
+            --tests 'com.nuvio.tv.updater.*' --tests '*mediaserver*' --tests '*PlayerControl*' \
+            :app:assembleFullRelease \
+            "-PnuvioAppIdSuffix=${APP_ID_SUFFIX}" "-ParcVersionName=${TAG}" "-ParcVersionCode=${VERSION_CODE}" \
+            --stacktrace
+
+      - name: Check the APKs
+        if: steps.plan.outputs.build == 'true'
+        env:
+          TAG: ${{ steps.plan.outputs.tag }}
+          VERSION_CODE: ${{ steps.plan.outputs.version_code }}
+        run: |
+          tools="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n 1)"
+          for abi in arm64-v8a armeabi-v7a; do
+            apk="${APK_DIR}/app-full-${abi}-release.apk"
+            python3 scripts/verify_native_apk.py "$apk" --abi "$abi" > /dev/null
+            bash scripts/fork-release-check.sh "$apk" "com.nuvio.tv.test${APP_ID_SUFFIX}" "$VERSION_CODE" "$TAG" "$tools"
+          done
+
+      - name: Push the merge and tag
+        if: steps.plan.outputs.build == 'true'
+        env:
+          DEPLOY_KEY: ${{ secrets.FORK_DEPLOY_KEY }}
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.plan.outputs.tag }}
+        run: |
+          # GITHUB_TOKEN may not push merges that touch .github/workflows, so this uses a deploy key.
+          key="${RUNNER_TEMP}/deploy_key"
+          (umask 077; printf '%s\n' "$DEPLOY_KEY" > "$key")
+          mkdir -p ~/.ssh
+          gh api meta --jq '.ssh_keys[] | "github.com " + .' >> ~/.ssh/known_hosts
+          git tag "$TAG"
+          GIT_SSH_COMMAND="ssh -i '$key' -o IdentitiesOnly=yes" \
+            git push --atomic "git@github.com:${GH_REPO}.git" HEAD:refs/heads/main "refs/tags/${TAG}"
+          rm -f "$key"
+
+      - name: Publish the release
+        if: steps.plan.outputs.build == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.plan.outputs.tag }}
+          UPSTREAM_TAG: ${{ steps.plan.outputs.upstream_tag }}
+          VERSION_CODE: ${{ steps.plan.outputs.version_code }}
+        run: |
+          {
+            echo "Nuvio Arc ${UPSTREAM_TAG} with this fork's own changes."
+            echo
+            echo "What's new upstream: https://github.com/ysosrs123/NuvioTV-Fork/releases/tag/${UPSTREAM_TAG}"
+            echo
+            echo "- \`app-full-armeabi-v7a-release.apk\`: Fire TV Stick and other 32-bit boxes"
+            echo "- \`app-full-arm64-v8a-release.apk\`: Nvidia Shield and other 64-bit boxes"
+            echo
+            echo "<!-- nuvio-fork-version-code: ${VERSION_CODE} -->"
+          } > "${RUNNER_TEMP}/notes.md"
+          gh release create "$TAG" --verify-tag --latest --title "Nuvio Arc ${TAG}" \
+            --notes-file "${RUNNER_TEMP}/notes.md" \
+            "${APK_DIR}/app-full-arm64-v8a-release.apk" "${APK_DIR}/app-full-armeabi-v7a-release.apk"
+          for old in $(git ls-remote "https://github.com/${GH_REPO}.git" 'refs/heads/release-failed/*' | cut -f2); do
+            gh api -X DELETE "repos/${GH_REPO}/git/${old}" || true
+          done
+
+      - name: Remember a failed attempt
+        if: failure() && steps.plan.outputs.upstream_tag != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          UPSTREAM_TAG: ${{ steps.plan.outputs.upstream_tag }}
+          BASE_SHA: ${{ steps.plan.outputs.base_sha }}
+        run: |
+          branch="release-failed/${UPSTREAM_TAG}"
+          gh api -X PATCH "repos/${GH_REPO}/git/refs/heads/${branch}" -f sha="$BASE_SHA" -F force=true > /dev/null 2>&1 \
+            || gh api -X POST "repos/${GH_REPO}/git/refs" -f ref="refs/heads/${branch}" -f sha="$BASE_SHA" > /dev/null
