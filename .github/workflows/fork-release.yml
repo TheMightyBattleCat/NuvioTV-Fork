@@ -2,6 +2,7 @@ name: Fork release
 
 # Merges each new upstream release into this fork, then tests, builds and publishes it here.
 # Also publishes when this fork's own code changes on main.
+# Run by hand from any other branch, it builds and checks that branch without publishing.
 on:
   schedule:
     - cron: "23 * * * *"
@@ -24,16 +25,15 @@ env:
 
 jobs:
   release:
-    if: github.repository == 'TheMightyBattleCat/NuvioTV-Fork' && github.ref == 'refs/heads/main'
+    if: github.repository == 'TheMightyBattleCat/NuvioTV-Fork'
     runs-on: ubuntu-latest
     timeout-minutes: 120
     steps:
-      - name: Check out main
-        uses: actions/checkout@v6
-        with:
-          ref: main
-          fetch-depth: 0
-          persist-credentials: false
+      # Not actions/checkout: without saved credentials it fails on the libmpv-android entry, which has no URL.
+      - name: Check out the code
+        env:
+          BRANCH: ${{ github.ref_name }}
+        run: git clone --quiet --branch "$BRANCH" "https://github.com/${GH_REPO}.git" .
 
       - name: Merge the latest upstream release
         id: plan
@@ -117,7 +117,7 @@ jobs:
           done
 
       - name: Push the merge and tag
-        if: steps.plan.outputs.build == 'true'
+        if: steps.plan.outputs.build == 'true' && github.ref == 'refs/heads/main'
         env:
           DEPLOY_KEY: ${{ secrets.FORK_DEPLOY_KEY }}
           GH_TOKEN: ${{ github.token }}
@@ -134,7 +134,7 @@ jobs:
           rm -f "$key"
 
       - name: Publish the release
-        if: steps.plan.outputs.build == 'true'
+        if: steps.plan.outputs.build == 'true' && github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ steps.plan.outputs.tag }}
@@ -159,7 +159,7 @@ jobs:
           done
 
       - name: Remember a failed attempt
-        if: failure() && steps.plan.outputs.upstream_tag != ''
+        if: failure() && github.ref == 'refs/heads/main' && steps.plan.outputs.upstream_tag != ''
         env:
           GH_TOKEN: ${{ github.token }}
           UPSTREAM_TAG: ${{ steps.plan.outputs.upstream_tag }}
