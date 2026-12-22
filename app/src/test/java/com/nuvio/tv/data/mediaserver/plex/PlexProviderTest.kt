@@ -819,7 +819,7 @@ class PlexProviderTest {
     @Test
     fun aCodecPlexMustConvertIsOfferedAtFullQualityBeforeAndAfterConverting() = runTest {
         for (codec in listOf("vc1", "av1", "mpeg2video")) {
-            val (provider, http) = converting(movie.replace("\"videoCodec\":\"hevc\"", "\"videoCodec\":\"$codec\""))
+            val (provider, http) = converting(movie.replace("\"videoCodec\":\"hevc\"", "\"videoCodec\":\"$codec\"").replace("\"4k\"", "\"1080\""))
 
             val direct = provider.preparePlayback(session(), ServerPlaybackRequest(file, ServerPlayerCapabilities()))
             val converted = provider.preparePlayback(session(), ServerPlaybackRequest(file, ServerPlayerCapabilities(allowDirectPlay = false)))
@@ -831,6 +831,20 @@ class PlexProviderTest {
             assertEquals(codec, converted.sourceVideoCodec)
             assertNull(http.requests.last().url.queryParameter("maxVideoBitrate"))
         }
+    }
+
+    @Test
+    fun anAutomaticConversionOf4kComesDownTo1080pButAnAskedForOneDoesNot() = runTest {
+        val (provider, _) = converting(movie.replace("\"videoCodec\":\"hevc\"", "\"videoCodec\":\"av1\""))
+        val converts = ServerPlayerCapabilities(allowDirectPlay = false)
+
+        val automatic = provider.preparePlayback(session(), ServerPlaybackRequest(file, converts))
+        val asked = provider.preparePlayback(session(), ServerPlaybackRequest(file, converts, quality = ServerVideoQuality.CONVERT))
+
+        assertEquals(ServerVideoQuality(20_000, 1920, 1080), automatic.quality)
+        assertTrue(automatic.url.contains("videoResolution=1920x1080"))
+        assertEquals(ServerVideoQuality.CONVERT, asked.quality)
+        assertFalse(asked.url.contains("videoResolution"))
     }
 
     @Test

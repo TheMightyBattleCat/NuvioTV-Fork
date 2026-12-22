@@ -415,7 +415,8 @@ class PlexProvider internal constructor(
                 sourceVideoCodec = media.videoCodec
             )
         } else {
-            val query = transcodeQuery(item, mediaIndex, playSession, request.subtitleStreamIndex != null, request.quality)
+            val quality = request.quality ?: automaticQuality(media, qualities)
+            val query = transcodeQuery(item, mediaIndex, playSession, request.subtitleStreamIndex != null, quality)
             val decision = decide(session, query, headers)
             val method = if (decision.transcodeDecisionText.isNullOrBlank() && decision.directPlayDecisionText != null) {
                 ServerPlayMethod.DIRECT_STREAM
@@ -439,7 +440,7 @@ class PlexProvider internal constructor(
                     .filter { it.isNotBlank() }
                     .distinct(),
                 qualities = qualities,
-                quality = request.quality ?: ServerVideoQuality.CONVERT.takeIf { it in qualities },
+                quality = quality,
                 sourceVideoCodec = media.videoCodec
             )
         }
@@ -829,6 +830,17 @@ internal fun plexQualities(media: MediaWire): List<ServerVideoQuality> {
             (lines == null || step.height!! <= maxOf(lines, PLEX_QUALITY_STEPS.last().height!!))
     }
     return if (codec in PLEX_COPIED_VIDEO_CODECS) lower else listOf(ServerVideoQuality.CONVERT) + lower
+}
+
+/**
+ * What a conversion nobody picked a quality for uses. Converted 4K would come out as 4K H.264, which few TV chips
+ * decode, so it is brought down to 1080p. Null when Plex can pass the video on as it is.
+ */
+private fun automaticQuality(media: MediaWire, qualities: List<ServerVideoQuality>): ServerVideoQuality? {
+    if (ServerVideoQuality.CONVERT !in qualities) return null
+    val lines = ServerMediaFacts.lines(media.videoResolution) ?: ServerMediaFacts.lines(media.width, media.height)
+    if (lines == null || lines <= 1080) return ServerVideoQuality.CONVERT
+    return qualities.firstOrNull { it.maxBitrateKbps != null } ?: ServerVideoQuality.CONVERT
 }
 
 private fun MediaWire.label(): String = when {
