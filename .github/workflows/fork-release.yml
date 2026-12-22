@@ -77,6 +77,12 @@ jobs:
           sed -i -E '/^[[:space:]]*(sdk\.dir|NUVIO_RELEASE_[A-Z_]+|DOVI_LIBDOVI_PREBUILT_ROOT)[[:space:]]*=/d' local.properties
           printf '\nDOVI_LIBDOVI_PREBUILT_ROOT=DV7/libdovi\n' >> local.properties
           python3 -m unittest discover -s tests -p 'usenet_prebuilts_test.py'
+          # curl retries dropped downloads; fetch_prebuilts.py then checks every SHA-256.
+          base="$(jq -r .downloadBaseUrl native/usenet/prebuilt/manifest.json)"
+          for abi in arm64-v8a armeabi-v7a x86_64 x86; do
+            curl -fsSL --retry 5 --retry-all-errors --create-dirs \
+              -o "native/usenet/prebuilt/${abi}/libnuvio_usenet.so" "${base}/libnuvio_usenet-${abi}.so"
+          done
           python3 native/usenet/scripts/fetch_prebuilts.py
           python3 native/usenet/scripts/check_prebuilts.py
 
