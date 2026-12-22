@@ -405,8 +405,6 @@ enum class ServerFailure {
 
 enum class ServerSignInIssue {
     WEBSITE,
-    SILO_WEBSITE,
-    SILO_JELLYFIN_OFF,
     PROFILE_NEEDED,
     PROFILE_NOT_FOUND,
     PROFILE_PIN,
