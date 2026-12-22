@@ -141,6 +141,10 @@ class ProvenOutsideSendRuleTest {
     @Test
     fun aScreenRateCardKeepsSendWithItsOwnNotice() {
         assertEquals(R.string.report_check_hint_screen_rate, card(PlayerErrorCause.ScreenRate).checkHintRes())
+        assertEquals(
+            R.string.report_check_hint_screen_rate_other_size,
+            card(PlayerErrorCause.ScreenRate).copy(videoSettingsHelp = true).checkHintRes()
+        )
         assertEquals(R.string.report_check_hint, card(PlayerErrorCause.SlowDelivery).checkHintRes())
         assertEquals(
             R.string.report_check_blocked_hint,

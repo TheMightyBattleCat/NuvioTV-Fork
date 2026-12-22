@@ -263,7 +263,8 @@ internal enum class WhatArcFoundRow { TrySource, TrySourceNotice, VideoSettings 
 /** Causes on the viewer's side, and slowness that may be the connection, never say the source isn't working. */
 /** A screen with no matching rate explains some judder, but frames that drop or freeze are still worth a report. */
 internal fun PlayerErrorCard.checkHintRes(): Int = when {
-    sendAllowed && cause == PlayerErrorCause.ScreenRate -> R.string.report_check_hint_screen_rate
+    sendAllowed && cause == PlayerErrorCause.ScreenRate ->
+        if (videoSettingsHelp) R.string.report_check_hint_screen_rate_other_size else R.string.report_check_hint_screen_rate
     sendAllowed -> R.string.report_check_hint
     cause == PlayerErrorCause.ProviderNotice -> R.string.report_check_blocked_hint_notice
     blockedHintIsNeutral() -> R.string.report_check_blocked_hint_here
