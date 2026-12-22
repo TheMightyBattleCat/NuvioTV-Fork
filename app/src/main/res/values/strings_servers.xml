@@ -118,6 +118,13 @@
     <string name="servers_playback_failed">Could not start playback from the server.</string>
     <string name="servers_audio_switch_failed">Couldn\'t switch the audio track.</string>
     <string name="servers_subtitle_switch_failed">Couldn\'t switch the subtitle track.</string>
+    <string name="player_quality_title">Quality</string>
+    <string name="player_quality_original">Original</string>
+    <string name="player_quality_original_detail">Plays the file as it is</string>
+    <string name="player_quality_convert">Convert video</string>
+    <string name="player_quality_convert_detail">The server converts %1$s at full quality</string>
+    <string name="player_quality_mbps">%1$s Mbps</string>
+    <string name="player_quality_failed">The server couldn\'t change the quality.</string>
     <string name="servers_play_method_direct_play">Direct play</string>
     <string name="servers_play_method_direct_stream">Direct stream</string>
     <string name="servers_play_method_transcode">Transcoding</string>

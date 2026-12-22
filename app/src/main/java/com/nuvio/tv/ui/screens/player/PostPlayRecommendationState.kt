@@ -91,6 +91,7 @@ internal fun PlayerUiState.blocksPostPlayRecommendation(): Boolean {
         showSubtitleTimingDialog ||
         showSpeedDialog ||
         showDiscTitlesDialog ||
+        showServerQualityDialog ||
         showMoreDialog
 }
 

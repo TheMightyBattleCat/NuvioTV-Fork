@@ -302,6 +302,10 @@ class PlayerRuntimeController(
     internal var currentStreamUrl: String
     internal var reportedServerUrl: String? = null
     internal var serverAudioChosenByUser = false
+    /** The server file the viewer set back to Original: it is not converted again without being asked. */
+    internal var serverOriginalChosenUrl: String? = null
+    /** The stream a conversion was asked for because this device cannot decode it, until the server answers. */
+    internal var serverConversionPendingUrl: String? = null
     internal var currentStreamResponseHeaders: Map<String, String> = emptyMap()
     internal var currentStreamCacheKey: String? = null
     internal var currentStreamMimeType: String?

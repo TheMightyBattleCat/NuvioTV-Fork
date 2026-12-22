@@ -62,6 +62,7 @@ internal fun PlayerRuntimeController.showSubtitleTimingDialog() {
             showSubtitleDelayOverlay = false,
             showMoreDialog = false,
             showSpeedDialog = false,
+            showServerQualityDialog = false,
             showAudioOverlay = false,
             showControls = false,
             subtitleAutoSyncCapturedVideoMs = null,

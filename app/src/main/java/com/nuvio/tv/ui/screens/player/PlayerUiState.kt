@@ -1,5 +1,6 @@
 package com.nuvio.tv.ui.screens.player
 
+import com.nuvio.tv.data.mediaserver.ServerVideoQuality
 import com.nuvio.tv.data.repository.PlaybackIssueViewerChoices
 import com.nuvio.tv.domain.model.SubtitleFont
 import com.nuvio.tv.data.local.PlayerControlsHide
@@ -120,6 +121,8 @@ data class PlayerUiState(
     val serverAudioTracks: List<TrackInfo> = emptyList(),
     val serverSubtitleTracks: List<TrackInfo> = emptyList(),
     val isServerStream: Boolean = false,
+    /** The qualities the server can convert this title to; null when it offers none. */
+    val serverQuality: ServerQualityState? = null,
     val subtitleTracks: List<TrackInfo> = emptyList(),
     val selectedAudioTrackIndex: Int = -1,
     val selectedSubtitleTrackIndex: Int = -1,
@@ -148,6 +151,7 @@ data class PlayerUiState(
     val subtitleAutoSyncLoadedTrackKey: String? = null,
     val showSpeedDialog: Boolean = false,
     val showDiscTitlesDialog: Boolean = false,
+    val showServerQualityDialog: Boolean = false,
     /** A Blu-ray's titles, when the stream is one clip of a disc with more than one. */
     val discTitles: List<DiscTitle> = emptyList(),
     val currentDiscTitle: String? = null,
@@ -440,6 +444,9 @@ sealed class PlayerEvent {
     data class OnResetSubtitleDelay(val showOverlay: Boolean = true) : PlayerEvent()
     data object OnShowSpeedDialog : PlayerEvent()
     data object OnShowDiscTitles : PlayerEvent()
+    data object OnShowServerQuality : PlayerEvent()
+    /** Null is the original file. */
+    data class OnSelectServerQuality(val quality: ServerVideoQuality?) : PlayerEvent()
     data class OnSelectDiscTitle(val name: String) : PlayerEvent()
     data object OnShowMoreDialog : PlayerEvent()
     data object OnDismissMoreDialog : PlayerEvent()
@@ -576,6 +583,13 @@ data class StreamInfoData(
 )
 
 /** A title of a Blu-ray disc: one of its playlists. */
+data class ServerQualityState(
+    val options: List<ServerVideoQuality>,
+    val current: ServerVideoQuality?,
+    val playsOriginal: Boolean,
+    val sourceCodec: String?
+)
+
 data class DiscTitle(
     val name: String,
     val durationMs: Long,

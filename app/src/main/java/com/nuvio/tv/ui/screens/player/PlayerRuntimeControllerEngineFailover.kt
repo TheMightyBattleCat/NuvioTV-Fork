@@ -140,6 +140,7 @@ internal fun PlayerRuntimeController.switchToInternalPlayerEngine(
             showSubtitleStylePanel = false,
             showSubtitleDelayOverlay = false,
             showSpeedDialog = false,
+            showServerQualityDialog = false,
             showMoreDialog = false,
             chapters = emptyList(),
             showChaptersPanel = false,

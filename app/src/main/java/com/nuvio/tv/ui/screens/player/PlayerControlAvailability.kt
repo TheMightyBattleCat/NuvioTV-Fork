@@ -21,6 +21,7 @@ internal fun playerControlAvailability(
         PlayerControlAction.ENGINE, PlayerControlAction.WATCH_PARTY, PlayerControlAction.INFO,
         PlayerControlAction.SPEED))
     if (!state.isServerStream) add(PlayerControlAction.EXTERNAL)
+    if (state.serverQuality != null) add(PlayerControlAction.QUALITY)
     if (!timeline.isLive && timeline.duration > 0L) add(PlayerControlAction.RESTART)
     if (state.currentSeason != null && state.currentEpisode != null) add(PlayerControlAction.EPISODES)
     if (state.chapters.isNotEmpty()) add(PlayerControlAction.CHAPTERS)

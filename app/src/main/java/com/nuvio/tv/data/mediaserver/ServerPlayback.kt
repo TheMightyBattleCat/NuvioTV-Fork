@@ -103,6 +103,25 @@ class ServerPlayback internal constructor(
         return restart(url, current, audioStreamIndex, current.playback.burnInSubtitles.selectedIndex())
     }
 
+    /**
+     * Restarts the play behind [url] at [quality], or as the original file when it is null. Null when the server
+     * refuses; the current session then plays on. [playingAudio] is the position of the track heard in direct play.
+     */
+    suspend fun switchQuality(url: String?, quality: ServerVideoQuality?, playingAudio: Int? = null): ServerPlaybackSession? {
+        val current = url?.let { synchronized(lock) { active[it] } } ?: return null
+        val playback = current.playback
+        if (playback.qualities.isEmpty()) return null
+        if (quality == null) {
+            return restart(url, current, audioStreamIndex = null, subtitleStreamIndex = null, quality = null, allowDirectPlay = true)
+        }
+        val audio = if (playback.playMethod == ServerPlayMethod.DIRECT_PLAY) {
+            playingAudio?.let(playback.audioTracks::getOrNull)?.index
+        } else {
+            playback.audioTracks.selectedIndex()
+        }
+        return restart(url, current, audio, playback.burnInSubtitles.selectedIndex(), quality)
+    }
+
     suspend fun switchSubtitle(url: String?, subtitleStreamIndex: Int?): ServerPlaybackSession? {
         val current = url?.let { synchronized(lock) { active[it] } } ?: return null
         if (current.playback.playMethod == ServerPlayMethod.DIRECT_PLAY) return null
@@ -276,13 +295,16 @@ class ServerPlayback internal constructor(
         url: String,
         current: ActivePlayback,
         audioStreamIndex: Int?,
-        subtitleStreamIndex: Int?
+        subtitleStreamIndex: Int?,
+        quality: ServerVideoQuality? = current.playback.quality,
+        allowDirectPlay: Boolean = false
     ): ServerPlaybackSession? {
         val request = ServerPlaybackRequest(
             target = current.playback.target,
-            capabilities = ServerPlayerCapabilities(allowDirectPlay = false),
+            capabilities = ServerPlayerCapabilities(allowDirectPlay = allowDirectPlay),
             audioStreamIndex = audioStreamIndex,
-            subtitleStreamIndex = subtitleStreamIndex
+            subtitleStreamIndex = subtitleStreamIndex,
+            quality = quality
         )
         val (provider, session, playback) = try {
             repository.call(request.target.item.connectionId) { provider, session ->

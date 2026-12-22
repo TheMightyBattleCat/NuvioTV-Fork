@@ -88,6 +88,7 @@ import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Album
 import androidx.compose.material.icons.filled.AspectRatio
+import androidx.compose.material.icons.filled.HighQuality
 import androidx.compose.material.icons.filled.Bookmarks
 import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.QueryStats
@@ -800,7 +801,7 @@ fun PlayerScreen(
         uiState.showSubtitleTimingDialog,
         uiState.showAudioOverlay,
         uiState.showSubtitleOverlay,
-        (uiState.showSpeedDialog || uiState.showDiscTitlesDialog),
+        (uiState.showSpeedDialog || uiState.showDiscTitlesDialog || uiState.showServerQualityDialog),
         (isV2 || uiState.controlLayout != null) && uiState.showStreamInfoOverlay,
         uiState.controlLayout == null,
         if (uiState.controlLayout?.focusOrder(customAvailable)?.isEmpty() == true) customHasTimeline else null,
@@ -815,7 +816,7 @@ fun PlayerScreen(
         if (!uiState.showControls) customFocus.controlsHidden(panelOpen = uiState.showEpisodesPanel || uiState.showChaptersPanel ||
             uiState.showSourcesPanel || uiState.showAudioOverlay || uiState.showSubtitleOverlay ||
             uiState.showSubtitleStylePanel || uiState.showSubtitleDelayOverlay || uiState.showSubtitleTimingDialog ||
-            uiState.showSpeedDialog || uiState.showDiscTitlesDialog || uiState.showStreamInfoOverlay ||
+            uiState.showSpeedDialog || uiState.showDiscTitlesDialog || uiState.showServerQualityDialog || uiState.showStreamInfoOverlay ||
             uiState.showPartyPanel)
         if (shouldConfirmNextEpisodeOnEnd || postPlayRecommendationState.isVisible) return@LaunchedEffect
         if (uiState.error != null) return@LaunchedEffect
@@ -823,7 +824,7 @@ fun PlayerScreen(
             !uiState.showAudioOverlay && !uiState.showSubtitleOverlay &&
             !uiState.showSubtitleStylePanel && !uiState.showSubtitleDelayOverlay &&
             !uiState.showSubtitleTimingDialog &&
-            !(uiState.showSpeedDialog || uiState.showDiscTitlesDialog) &&
+            !(uiState.showSpeedDialog || uiState.showDiscTitlesDialog || uiState.showServerQualityDialog) &&
             !((isV2 || uiState.controlLayout != null) && uiState.showStreamInfoOverlay)
         ) {
             // Let the returning control deck attach after the outgoing panel fades.
@@ -947,7 +948,7 @@ fun PlayerScreen(
     val remoteButtonsReady = uiState.error == null &&
         !uiState.showEpisodesPanel && !uiState.showChaptersPanel && !uiState.showSourcesPanel &&
         !uiState.showAudioOverlay && !uiState.showSubtitleOverlay &&
-        !uiState.showSubtitleStylePanel && !uiState.showSpeedDialog && !uiState.showDiscTitlesDialog &&
+        !uiState.showSubtitleStylePanel && !uiState.showSpeedDialog && !uiState.showDiscTitlesDialog && !uiState.showServerQualityDialog &&
         !uiState.showSubtitleDelayOverlay && !uiState.showSubtitleTimingDialog &&
         !uiState.showMoreDialog && !uiState.showStreamInfoOverlay && !uiState.showPartyPanel &&
         !shouldConfirmNextEpisodeOnEnd &&
@@ -1350,7 +1351,7 @@ fun PlayerScreen(
                     !uiState.showSubtitleOverlay &&
                     !uiState.showSubtitleStylePanel &&
                     !uiState.showSubtitleTimingDialog &&
-                    !(uiState.showSpeedDialog || uiState.showDiscTitlesDialog)
+                    !(uiState.showSpeedDialog || uiState.showDiscTitlesDialog || uiState.showServerQualityDialog)
                 ) {
                     viewModel.onEvent(PlayerEvent.OnShowSubtitleOverlay)
                 }
@@ -1470,7 +1471,7 @@ fun PlayerScreen(
                 // When a side panel or dialog is open, let it handle all keys
                 val panelOrDialogOpen = uiState.showEpisodesPanel || uiState.showChaptersPanel || uiState.showSourcesPanel ||
                         uiState.showAudioOverlay || uiState.showSubtitleOverlay ||
-                        uiState.showSubtitleStylePanel || (uiState.showSpeedDialog || uiState.showDiscTitlesDialog) ||
+                        uiState.showSubtitleStylePanel || (uiState.showSpeedDialog || uiState.showDiscTitlesDialog || uiState.showServerQualityDialog) ||
                         uiState.showSubtitleDelayOverlay || uiState.showSubtitleTimingDialog ||
                         uiState.showMoreDialog ||
                         shouldConfirmNextEpisodeOnEnd ||
@@ -1689,7 +1690,7 @@ fun PlayerScreen(
                 !uiState.showSubtitleStylePanel &&
                 !uiState.showSubtitleDelayOverlay &&
                 !uiState.showSubtitleTimingDialog &&
-                !(uiState.showSpeedDialog || uiState.showDiscTitlesDialog) &&
+                !(uiState.showSpeedDialog || uiState.showDiscTitlesDialog || uiState.showServerQualityDialog) &&
                 !uiState.showMoreDialog
         }
         val seekOverlayVisible = uiState.showSeekOverlay && !uiState.showControls && uiState.error == null &&
@@ -1707,7 +1708,7 @@ fun PlayerScreen(
             !uiState.showSourcesPanel &&
             !uiState.showAudioOverlay &&
             !uiState.showSubtitleOverlay &&
-            !(uiState.showSpeedDialog || uiState.showDiscTitlesDialog) &&
+            !(uiState.showSpeedDialog || uiState.showDiscTitlesDialog || uiState.showServerQualityDialog) &&
             !postPlayRecommendationState.isVisible &&
             uiState.postPlayMode !is PostPlayMode.StillWatching
         val latestPlayerControlsVisible by rememberUpdatedState(playerControlsVisible)
@@ -2489,7 +2490,7 @@ fun PlayerScreen(
                 !uiState.showAudioOverlay &&
                 !uiState.showSubtitleOverlay &&
                 !uiState.showSubtitleStylePanel &&
-                !(uiState.showSpeedDialog || uiState.showDiscTitlesDialog) &&
+                !(uiState.showSpeedDialog || uiState.showDiscTitlesDialog || uiState.showServerQualityDialog) &&
                 !uiState.showMoreDialog &&
                 !uiState.showDisplayModeInfo &&
                 !postPlayRecommendationState.isVisible
@@ -2563,6 +2564,7 @@ fun PlayerScreen(
                     onShowAudioDialog = { viewModel.onEvent(PlayerEvent.OnShowAudioOverlay) },
                     onShowSubtitleDialog = { viewModel.onEvent(PlayerEvent.OnShowSubtitleOverlay) },
                     onShowSpeedDialog = { viewModel.onEvent(PlayerEvent.OnShowSpeedDialog) },
+                    onShowServerQuality = { viewModel.onEvent(PlayerEvent.OnShowServerQuality) },
                     onShowDiscTitles = { viewModel.onEvent(PlayerEvent.OnShowDiscTitles) },
                     onToggleAspectRatio = {
                         Log.d("PlayerScreen", "onToggleAspectRatio called - dispatching event")
@@ -2664,7 +2666,7 @@ fun PlayerScreen(
                     !uiState.showAudioOverlay &&
                     !uiState.showSubtitleOverlay &&
                     !uiState.showSubtitleTimingDialog &&
-                    !(uiState.showSpeedDialog || uiState.showDiscTitlesDialog),
+                    !(uiState.showSpeedDialog || uiState.showDiscTitlesDialog || uiState.showServerQualityDialog),
                 enter = fadeIn(animationSpec = tween(120)),
                 exit = fadeOut(animationSpec = tween(120)),
                 modifier = Modifier
@@ -2954,7 +2956,7 @@ fun PlayerScreen(
                     !uiState.showSubtitleOverlay &&
                     !uiState.showSubtitleStylePanel &&
                     !uiState.showSubtitleDelayOverlay &&
-                    !(uiState.showSpeedDialog || uiState.showDiscTitlesDialog) &&
+                    !(uiState.showSpeedDialog || uiState.showDiscTitlesDialog || uiState.showServerQualityDialog) &&
                     !uiState.showMoreDialog,
                 onDismiss = { viewModel.onEvent(PlayerEvent.OnDismissSubtitleTimingDialog) },
                 modifier = Modifier
@@ -2986,6 +2988,14 @@ fun PlayerScreen(
                     onSpeedSelected = { viewModel.onEvent(PlayerEvent.OnSetPlaybackSpeed(it)) },
                     onDismiss = { viewModel.onEvent(PlayerEvent.OnDismissTransientOverlay) },
                     brightness = if (dimHdr) HDR_OVERLAY_COLOR_SCALE else 1f
+                )
+            }
+
+            uiState.serverQuality?.takeIf { uiState.showServerQualityDialog }?.let { quality ->
+                ServerQualityDialog(
+                    state = quality,
+                    onSelected = { viewModel.onEvent(PlayerEvent.OnSelectServerQuality(it)) },
+                    onDismiss = { viewModel.onEvent(PlayerEvent.OnDismissTransientOverlay) }
                 )
             }
 
@@ -3709,6 +3719,7 @@ private fun PlayerControlsOverlay(
     onShowSubtitleDialog: () -> Unit,
     onShowSpeedDialog: () -> Unit,
     onShowDiscTitles: () -> Unit,
+    onShowServerQuality: () -> Unit,
     onToggleAspectRatio: () -> Unit,
     onSwitchPlayerEngine: () -> Unit,
     onReportPlaybackIssue: () -> Unit,
@@ -3782,7 +3793,8 @@ private fun PlayerControlsOverlay(
                 aspect = onToggleAspectRatio, engine = requestEngineSwitch, report = onReportPlaybackIssue,
                 more = onToggleMoreActions, external = onOpenInExternalPlayer, info = onShowStreamInfo,
                 stats = onTogglePlaybackStats, interaction = onResetHideTimer, hide = onHideControls,
-                party = { viewModel.onEvent(PlayerEvent.OnShowPartyPanel) }), reportCodeVisible,
+                party = { viewModel.onEvent(PlayerEvent.OnShowPartyPanel) },
+                quality = onShowServerQuality), reportCodeVisible,
             onTitleBlockChanged = onTitleBlockChanged)
         return
     }
@@ -3797,7 +3809,7 @@ private fun PlayerControlsOverlay(
                 aspect = onToggleAspectRatio, engine = requestEngineSwitch, report = onReportPlaybackIssue,
                 more = onToggleMoreActions, external = onOpenInExternalPlayer, info = onShowStreamInfo,
                 stats = onTogglePlaybackStats, interaction = onResetHideTimer, hide = onHideControls,
-                discTitles = onShowDiscTitles
+                discTitles = onShowDiscTitles, quality = onShowServerQuality
             ), reportCodeVisible, playerBadges, onTitleBlockChanged
         )
         return
@@ -4061,6 +4073,16 @@ private fun PlayerControlsOverlay(
                             onUpKey = onHideControls,
                             onFocused = onResetHideTimer
                         )
+                        if (uiState.serverQuality != null) {
+                            ControlButton(
+                                icon = Icons.Default.HighQuality,
+                                contentDescription = stringResource(R.string.player_quality_title),
+                                onClick = onShowServerQuality,
+                                downFocusRequester = progressBarFocusRequester,
+                                onUpKey = onHideControls,
+                                onFocused = onResetHideTimer
+                            )
+                        }
                         ControlButton(
                             icon = Icons.Default.AspectRatio,
                             iconPainter = customAspectPainter,

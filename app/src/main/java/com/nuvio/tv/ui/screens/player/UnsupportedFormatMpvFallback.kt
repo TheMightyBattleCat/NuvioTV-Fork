@@ -327,6 +327,7 @@ internal fun PlayerRuntimeController.switchToMpvForUnsupportedFormat(reason: Str
         return false
     }
     if (url.isBlank() || clearKeysNeedExoPlayer) return false
+    if (tryServerConversionBeforeMpv(reason)) return true
     if (UnsupportedFormatMpvFallbackPolicy.tooHeavyForSoftware(
             currentVideoTrackMimeType, currentVideoTrackCodecs, SoftwareDecodeSpeed.boxKeepsUp
         )
