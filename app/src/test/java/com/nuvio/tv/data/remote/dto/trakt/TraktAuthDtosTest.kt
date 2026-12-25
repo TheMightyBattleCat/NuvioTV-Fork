@@ -12,11 +12,11 @@ class TraktAuthDtosTest {
     @Test
     fun `an app without a client secret leaves the field out`() {
         val token = moshi.adapter(TraktDeviceTokenRequestDto::class.java)
-            .toJson(TraktDeviceTokenRequestDto(code = "c", clientId = "id"))
+            .toJson(TraktDeviceTokenRequestDto(code = "c", clientId = "id", clientSecret = null))
         assertEquals("""{"code":"c","client_id":"id"}""", token)
 
         val refresh = moshi.adapter(TraktRefreshTokenRequestDto::class.java)
-            .toJson(TraktRefreshTokenRequestDto(refreshToken = "r", clientId = "id", redirectUri = "u"))
+            .toJson(TraktRefreshTokenRequestDto(refreshToken = "r", clientId = "id", clientSecret = null, redirectUri = "u"))
         assertFalse(refresh.contains("client_secret"))
     }
 

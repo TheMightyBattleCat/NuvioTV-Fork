@@ -244,7 +244,7 @@ internal fun PlayerCustomControls(
                     warming = warming)
             }
             }, time = {
-            if (hasSeekTimeline) PlayerControlsTimeTextHost(viewModel)
+            if (hasSeekTimeline) PlayerControlsTimeTextHost(viewModel, underMenu = state.showMoreDialog)
             }, deck = {
             Row(Modifier.fillMaxWidth().onGloballyPositioned {
                     rowHeight = it.size.height
