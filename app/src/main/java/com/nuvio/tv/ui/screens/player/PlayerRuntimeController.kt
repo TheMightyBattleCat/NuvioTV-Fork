@@ -279,9 +279,13 @@ class PlayerRuntimeController(
      *
      * A var, not a val: this controller survives a binge transition, so the value
      * must follow the episode rather than stay pinned to the runtime carried in
-     * the original nav args. Updated in playNextEpisode from Video.runtime.
+     * the original nav args. Every change of episode calls [followEpisodeLength].
      */
     internal var expectedRuntimeMinutes: Int? = navigationArgs.runtimeMinutes
+
+    internal fun followEpisodeLength(video: Video?) {
+        expectedRuntimeMinutes = com.nuvio.tv.core.streamrules.TitleKind.minutesFor(video, expectedRuntimeMinutes)
+    }
 
     /** The length streams are ranked with: [video]'s own when it has one, else what is known of the title playing. */
     internal fun rankingRuntimeMs(video: Video? = null): Long? =
@@ -295,6 +299,10 @@ class PlayerRuntimeController(
     internal var placeholderProbeDone: Boolean = false
     internal var placeholderRejectedForCurrentStream: Boolean = false
     internal var placeholderDurationRejectSinceMs: Long = 0L
+    internal var chosenShortFileNotedUrl: String? = null
+
+    /** The stream whose [currentVideoSize] was measured on the file itself because the add-on listed none. */
+    internal var sizeMeasuredUrl: String? = null
     internal var currentFilename: String? = navigationArgs.filename
         ?: streamFilenameFromUrl(initialStreamUrl)
     internal var currentAddonName: String? = navigationArgs.addonName
@@ -357,6 +365,7 @@ class PlayerRuntimeController(
 
     /** Last URL refetched after a playback error, so a link is refreshed at most once. */
     internal var linkRefreshAttemptedUrl: String? = null
+    internal var linkRefreshAttemptedAtMs: Long = 0L
 
     /** URL picked by auto source selection; only this source falls back to the next match on failure. */
     internal var autoSelectedSourceUrl: String? = currentStreamUrl.takeIf {
@@ -382,6 +391,7 @@ class PlayerRuntimeController(
     fun stopAndRelease() {
         com.nuvio.tv.core.player.PlayerExitSlot.shared.runNow(com.nuvio.tv.core.player.PlayerExitSlot.BY_EXIT)
         if (exitState.released) return
+        if (_exoPlayer == null) com.nuvio.tv.core.image.PictureMemoryRelease.playerLeftBeforeBuild()
         stopAndRelease(
             com.nuvio.tv.core.player.PlayerTeardownTiming(com.nuvio.tv.core.player.PlayerTeardownTiming.SITE_EXIT),
             PlayerExitCapture.now(this)
@@ -390,10 +400,13 @@ class PlayerRuntimeController(
 
     /** Back: playback stops and progress is saved now, the release waits for the screen returned to (MPV: at once). */
     fun stopAndReleaseAfterReturn() {
+        // First of all, or the party takes the stop for a pause and stops everybody.
+        partyBridge?.leaves()
         if (!leaveNowReleaseAfterReturn()) stopAndRelease()
     }
 
     internal fun stopAndRelease(timing: com.nuvio.tv.core.player.PlayerTeardownTiming, capture: PlayerExitCapture) {
+        leaveWatchElsewhere()
         com.nuvio.tv.core.image.PictureMemoryRelease.cancelDuringFilm()
         sourcePrefetchJob?.cancel()
         sourcePrefetchJob = null
@@ -518,6 +531,7 @@ class PlayerRuntimeController(
 
     init {
         observeDisplayRefresh()
+        observeOtherTitlesLeft()
         notePlayerPanels()
         scope.launch {
             _uiState
@@ -747,6 +761,7 @@ class PlayerRuntimeController(
     internal var lastPlaybackIssueError: PlaybackIssueErrorInput? = null
     internal val playbackIssueReportRequestVersion = AtomicLong(0L)
     internal var reportPanelResumeOnClose = false
+    internal val watchElsewhere = WatchElsewhereState()
     internal var frameListenerPlayer: Any? = null
     internal val playbackAnalyticsDiagnostics = PlayerPlaybackAnalyticsDiagnostics()
     internal val skippedFrameTally = PlaybackSkippedFrameTally()
@@ -771,6 +786,8 @@ class PlayerRuntimeController(
     internal var hasRenderedFirstFrame = false
         set(value) {
             field = value
+            // A later failure is about the source that played, not about one refused before it.
+            if (value) certificateRefusedFirst = null
             if (!value) filmDecoderKeptNoted = false
         }
     /** "Dolby Vision decoder kept held" was logged for this play. */
@@ -783,6 +800,7 @@ class PlayerRuntimeController(
     internal var mpvEofSeenClear = false
     // Set once the Exo progress loop forced a natural end for a position past duration.
     internal var exoEndOverrunHandled = false
+    internal val clipEndHold = com.nuvio.tv.core.formatcheck.FormatCheckClipLoop.EndHold()
     // Set when a load error right at the end of the file was taken as the natural end.
     internal var exoSourceEndReached = false
     internal var shouldEnforceAutoplayOnFirstReady = true
@@ -837,7 +855,7 @@ class PlayerRuntimeController(
 
     /** The stream rules for a title of this show, with what SeaDex lists for it when that is known. */
     internal fun streamRulesFor(videoId: String?, season: Int?, episode: Int?): com.nuvio.tv.core.streamrules.StreamRules =
-        streamRulesSource.nowFor(com.nuvio.tv.core.streamrules.TitleRef.of(contentType, contentId, videoId, season, episode, metaGenres, contentLanguage))
+        streamRulesSource.nowFor(com.nuvio.tv.core.streamrules.TitleRef.of(contentType, contentId, videoId, season, episode, metaGenres, contentLanguage, contentName))
 
     internal fun airingSeason(season: Int? = currentSeason): Int? =
         com.nuvio.tv.core.streamrules.TitleKind.airingSeason(season, metaVideos)
@@ -1045,6 +1063,7 @@ class PlayerRuntimeController(
     internal var mpvStableProgressResetJob: Job? = null
     @Volatile internal var mpvLastErrorLogLine: String? = null
     internal var mpvLastHttpErrorAtMs: Long = 0L
+    internal var mpvRefusals = MpvRefusals()
     internal val mpvErrorHandlingInProgress = AtomicBoolean(false)
     internal var delayMpvResumeSeekUntilVideoTrack: Boolean = false
     internal var mpvDelayStartAfterAfrSwitch: Boolean = false
@@ -1062,6 +1081,7 @@ class PlayerRuntimeController(
     // down and the settle job starts playback when it ends.
     internal var afrSettleHolding: Boolean = false
     internal var afrSettleJob: Job? = null
+    internal var filmRunJob: Job? = null
     internal var afrSettleToken: Int = 0
     // Frame rate taken from ExoPlayer's reported track format between prepare
     // and first frame, instead of a MediaExtractor probe on the ExoPlayer engine
@@ -1082,6 +1102,21 @@ class PlayerRuntimeController(
     // reported rate against this and corrects on mismatch. Reset per stream.
     internal var afrSeededRateRaw: Float = 0f
     internal var afrSeededInterlaced: Boolean = false
+    // The film's header started this film's switch.
+    internal var headerRateRaw: Float = 0f
+    // The rate known before the film was opened, until the film itself has confirmed or corrected it.
+    internal var knownRate: com.nuvio.tv.core.player.FrameRateUtils.FrameRateDetection? = null
+    internal var knownFrom: KnownFrom = KnownFrom.SAVED
+    internal var rateKeptForNextEpisode: Boolean = false
+    internal val rateCorrection = kotlinx.coroutines.flow.MutableStateFlow<RateCorrection?>(null)
+    // The display mode changed before the film's tracks were out, so an HDR film may have to stand on its first picture.
+    internal var switchedEarly: Boolean = false
+    // Sound is off for a display mode switch; the player keeps that across a source change.
+    internal var afrAudioQuiesced: Boolean = false
+    // True while an HDR film stands on its first picture, see holdFilmForHdrPicture.
+    internal var hdrPictureHolding: Boolean = false
+    internal var hdrPictureHoldJob: Job? = null
+    internal var firstPictureAtMs: Long = 0L
     // Hard cap on total automatic recoveries per stream URL, across
     // all fallback ladders, so a persistently failing pipeline (e.g. wedged
     // hardware decoder) surfaces an error in bounded time instead of silently
@@ -1198,7 +1233,17 @@ class PlayerRuntimeController(
     // 404/410): auto-failover skips them and the source panel greys them out.
     internal val deadSourceStreamUrls: MutableSet<String> = mutableSetOf()
     internal var deadSourceFailoverCount: Int = 0
+
+    /** The link whose search for another source ended with only files of another title, see [noteOtherTitlesLeft]. */
+    internal var otherTitlesLeftUrl: String? = null
     internal var heldFailoverCard: HeldFailoverCard? = null
+    /** Certificates the viewer said no to since the player was opened. */
+    internal val declinedCertificates: MutableSet<Pair<String, String>> = mutableSetOf()
+    internal var certificateRefusedFirst: CertificateRefusedSource? = null
+    internal var certificateAsked: CertificateRefusedSource? = null
+    internal var certificateAnswerJob: Job? = null
+    internal val allowedServerUrls: MutableSet<String> = mutableSetOf()
+    internal var mpvCertificateLookedAtUrl: String? = null
     internal val torrentSwarm = SwarmWindow()
     /** A saved link that failed has had its source asked for a fresh link once. */
     internal var freshLinkForReusedLinkTried: Boolean = false
@@ -1207,6 +1252,7 @@ class PlayerRuntimeController(
     internal var noticeReaskJob: kotlinx.coroutines.Job? = null
     /** Media server versions already asked again after a 404/410 since this play started. */
     internal val serverDeadAnswerRetried = mutableSetOf<String>()
+    internal var serverReopenTriedUrl: String? = null
     internal var hasRetriedAfterMimeOverrideClear: Boolean = false
     internal var isMapDv7ToHevcActiveForCurrentPlayback: Boolean = false
     internal var isManualDv81Mode2ActiveForCurrentPlayback: Boolean = false
@@ -1403,6 +1449,7 @@ class PlayerRuntimeController(
     }
 
     fun onCleared() {
+        leaveWatchElsewhere()
         saveAiTranslationOnExit()
         releaseSpeechSubtitles()
         StartSteps.cancel(launchStartedAtElapsedMs)

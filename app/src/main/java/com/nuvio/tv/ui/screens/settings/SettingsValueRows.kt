@@ -163,6 +163,10 @@ private fun SliderSettingsItemLayout(
     modifier: Modifier,
     showStepper: Boolean = true
 ) {
+    if (!rememberRowTurn()) {
+        SettingsRowStandIn()
+        return
+    }
     var isFocused by remember { mutableStateOf(false) }
     val contentAlpha = if (enabled) 1f else 0.4f
     val isRtl = isRtlLayout()
@@ -220,19 +224,17 @@ private fun SliderSettingsItemLayout(
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = title,
-                        style = MaterialTheme.typography.bodyLarge,
+                        style = NuvioTheme.textStyles.settingName,
                         color = settingsRowText(NuvioTheme.colors.TextPrimary.copy(alpha = contentAlpha), isFocused),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                     if (subtitle != null) {
                         Spacer(modifier = Modifier.height(NuvioTheme.spacing.xxs))
-                        Text(
+                        UnfoldingExplanation(
                             text = subtitle,
-                            style = MaterialTheme.typography.bodySmall,
                             color = settingsRowText(NuvioTheme.colors.TextSecondary.copy(alpha = contentAlpha), isFocused, secondary = true),
-                            maxLines = 3,
-                            overflow = TextOverflow.Ellipsis
+                            selected = isFocused
                         )
                     }
                 }
@@ -241,7 +243,7 @@ private fun SliderSettingsItemLayout(
 
                 Text(
                     text = valueText.keepLtr(),
-                    style = MaterialTheme.typography.bodyLarge,
+                    style = NuvioTheme.textStyles.settingName,
                     color = settingsRowText(NuvioTheme.colors.Primary.copy(alpha = contentAlpha), isFocused)
                 )
             }
@@ -400,7 +402,7 @@ internal fun ColorSettingsItem(
         ) {
             Text(
                 text = title,
-                style = MaterialTheme.typography.bodyLarge,
+                style = NuvioTheme.textStyles.settingName,
                 color = settingsRowText(NuvioTheme.colors.TextPrimary.copy(alpha = contentAlpha), isFocused),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,

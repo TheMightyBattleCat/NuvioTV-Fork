@@ -224,6 +224,7 @@ fun SearchScreen(
     // which would otherwise re-enable this handler.
     var backToFieldLatched by remember { mutableStateOf(false) }
     var openKeyboardAfterLatch by remember { mutableStateOf(false) }
+    val fieldLeave = remember { SearchFieldLeave() }
     val onVoiceQueryResultState = rememberUpdatedState<(String) -> Unit> { recognized ->
         if (recognized.isNotBlank()) {
             backToFieldLatched = false
@@ -687,6 +688,7 @@ fun SearchScreen(
                         openKeyboardAfterLatch = true
                     }
                     backToFieldLatched = false
+                    fieldLeave.keyPressed(SystemClock.uptimeMillis())
                 }
                 false
             }
@@ -785,6 +787,7 @@ fun SearchScreen(
                     readOnly = backToFieldLatched,
                     onSearchFieldFocusChanged = { focused ->
                         isSearchFieldFocused = focused
+                        fieldLeave.fieldFocusChanged(focused, SystemClock.uptimeMillis())
                         imeTeardownKeyBypass.onTextFieldFocusChanged(focused)
                         if (focused) lastInputWasVoice = false
                     },
@@ -840,7 +843,17 @@ fun SearchScreen(
                             onRemoveSearch = { query ->
                                 viewModel.onEvent(SearchEvent.RemoveRecentSearch(query))
                             },
-                            onSectionFocusChanged = { focused -> isRecentSearchSectionFocused = focused },
+                            onSectionFocusChanged = { focused ->
+                                if (focused && !isRecentSearchSectionFocused && fieldLeave.wasNotTheViewer(SystemClock.uptimeMillis())) {
+                                    backToFieldLatched = true
+                                    coroutineScope.launch {
+                                        withFrameNanos { }
+                                        runCatching { searchFocusRequester.requestFocus() }
+                                        keyboardController?.hide()
+                                    }
+                                }
+                                isRecentSearchSectionFocused = focused
+                            },
                             clearHistoryFocusRequester = recentClearHistoryFocusRequester,
                             emptyHistoryFocusRequester = searchFocusRequester,
                             modifier = Modifier.padding(horizontal = 52.dp)
@@ -1055,10 +1068,11 @@ fun SearchScreen(
                                 onItemClick = { id, type, addonBaseUrl ->
                                     lastFocusedRowKey = catalogKey
                                     saveSearchFocusForDetail(catalogKey)
-                                    val clickedItem = catalogRow.items.firstOrNull { it.id == id }
-                                    val backdrop = viewModel.getCachedBackdrop(id, type)
-                                        ?: clickedItem?.backdropUrl
-                                    HeroBackdropState.update(backdrop)
+                                    val clickedItem = catalogRow.items.firstOrNull { it.id == id && it.apiType == type }
+                                    val loaded = viewModel.getCachedBackdrop(id, type)
+                                    clickedItem?.let { item ->
+                                        HeroBackdropState.updateForPoster(item, enriched = loaded?.let { item.copy(background = it) })
+                                    }
                                     HeroBackdropState.planHeightWith(id, type, clickedItem?.description)
                                     onNavigateToDetail(id, type, addonBaseUrl)
                                 },
@@ -1130,9 +1144,9 @@ fun SearchScreen(
             posterOptionsRowKey = null
             val clickedItem = uiState.catalogRows
                 .flatMap { it.items }
-                .firstOrNull { it.id == id }
-                ?: uiState.discoverResults.firstOrNull { it.id == id }
-            HeroBackdropState.update(clickedItem?.backdropUrl)
+                .firstOrNull { it.id == id && it.apiType == type }
+                ?: uiState.discoverResults.firstOrNull { it.id == id && it.apiType == type }
+            clickedItem?.let { HeroBackdropState.updateForPoster(it) }
             HeroBackdropState.planHeightWith(id, type, clickedItem?.description)
             onNavigateToDetail(id, type, addonBaseUrl)
         }

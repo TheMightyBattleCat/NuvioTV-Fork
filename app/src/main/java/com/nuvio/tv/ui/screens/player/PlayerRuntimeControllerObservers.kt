@@ -78,7 +78,10 @@ internal suspend fun PlayerRuntimeController.fetchAddonSubtitlesNow(
         Log.d(PlayerRuntimeController.TAG, "subtitle file hash: ${if (result != null) "ready" else "none"}")
         if (result != null && hashedUrl == currentStreamUrl) {
             currentVideoHash = result.hash
-            if (currentVideoSize == null) currentVideoSize = result.fileSize
+            if (currentVideoSize == null) {
+                currentVideoSize = result.fileSize
+                sizeMeasuredUrl = hashedUrl
+            }
             val key = streamCacheKey
             if (key != null) {
                 val state = _uiState.value
@@ -1052,7 +1055,7 @@ internal fun PlayerRuntimeController.scheduleStartupWatchdog() {
         while (isActive) {
             delay(PlayerRuntimeController.STARTUP_WATCHDOG_TIMEOUT_MS)
             if (hasRenderedFirstFrame) return@launch
-            if (_uiState.value.errorCardBeforeSources != null) return@launch
+            if (_uiState.value.errorWaitsBehindSources) return@launch
             // The film waits on purpose while thumbnails are made before play; time it from when that screen closes.
             // A film let go for the screen opens again from scratch, so it gets the slow-server allowance.
             if (SeekThumbnails.prepareUi.value !is SeekThumbnails.PrepareUi.Hidden) {
@@ -1180,7 +1183,7 @@ internal fun PlayerRuntimeController.scheduleStartupWatchdog() {
                     lastBufferedAheadMs = bufferedAheadMs
                     val playbackThread = livePlayer.playbackLooper.thread
                     if (com.nuvio.tv.core.report.PlaybackRecorder.keepsEvents) kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
-                        runCatching {
+                        if (com.nuvio.tv.core.report.StackReadGuard.mayRead()) runCatching {
                             val loaders = StuckThreadNote.loaderThreads(Thread.getAllStackTraces())
                             val lines = loaders.map {
                                 StuckThreadNote.extendLine(elapsedMs, bytesSinceLastCheck, "loader", it)
@@ -1240,14 +1243,16 @@ internal fun PlayerRuntimeController.scheduleStartupWatchdog() {
             } else {
                 playbackThreadAnswers
             }
-            com.nuvio.tv.core.report.PlaybackRecorder.event(
-                com.nuvio.tv.core.report.RecorderEvent.STALL,
-                StuckThreadNote.line(
-                    reason = fireReason,
-                    threadAnswers = threadAnswersAtFire,
-                    stack = if (threadAnswersAtFire) null else runCatching { livePlayer.playbackLooper.thread.stackTrace }.getOrNull()
+            val stuckThread = if (threadAnswersAtFire) null else livePlayer.playbackLooper.thread
+            // Beside the check, which goes on at once: the look at memory takes a moment.
+            scope.launch(kotlinx.coroutines.Dispatchers.Default) {
+                val stack = stuckThread?.takeIf { com.nuvio.tv.core.report.StackReadGuard.mayRead() }
+                    ?.let { runCatching { it.stackTrace }.getOrNull() }
+                com.nuvio.tv.core.report.PlaybackRecorder.event(
+                    com.nuvio.tv.core.report.RecorderEvent.STALL,
+                    StuckThreadNote.line(reason = fireReason, threadAnswers = threadAnswersAtFire, stack = stack)
                 )
-            )
+            }
             finishStartSteps("startup_watchdog $fireReason", failed = true)
             val fireCard = withSendRule(watchdogErrorCard(fireReason, elapsedMs, livePlayer, bufferedAheadMs, threadAnswersAtFire))
             val fireMessage = fireCard?.message ?: when (fireReason) {

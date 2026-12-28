@@ -35,8 +35,9 @@ sealed interface BackupDialog {
     /** The older backups a new one takes the place of. */
     data class Replace(val items: List<BackupListItem>) : BackupDialog
     data class Choose(val items: List<BackupListItem>) : BackupDialog
-    data class Phone(val saving: Boolean, val qr: Bitmap?, val url: String) : BackupDialog
-    data class Restore(val document: BackupDocument) : BackupDialog
+    data class Phone(val saving: Boolean, val qr: Bitmap?, val url: String, val code: String) : BackupDialog
+    /** [limitsStay]: a rating limit on this box is stricter than the backup's. */
+    data class Restore(val document: BackupDocument, val limitsStay: Boolean) : BackupDialog
     data class Message(val text: String) : BackupDialog
 }
 
@@ -83,7 +84,7 @@ class BackupViewModel @Inject constructor(
                 if (document != null && (_state.value.dialog as? BackupDialog.Phone)?.saving == false) {
                     val finished = server
                     server = null
-                    _state.update { it.copy(dialog = BackupDialog.Restore(document)) }
+                    openRestore(document)
                     delay(1000)
                     finished?.stop()
                 }
@@ -213,7 +214,14 @@ class BackupViewModel @Inject constructor(
             android.util.Log.w(com.nuvio.tv.core.backup.BackupLog.TAG, "pick: the chosen backup could not be read")
             showMessage(context.getString(R.string.backup_error_read))
         }
-        else _state.update { it.copy(dialog = BackupDialog.Restore(document)) }
+        else viewModelScope.launch { openRestore(document) }
+    }
+
+    private suspend fun openRestore(document: BackupDocument) {
+        val before = _state.value.dialog
+        val limitsStay = manager.keepsStricterLimit(document)
+        // Closed meanwhile.
+        _state.update { if (it.dialog === before) it.copy(dialog = BackupDialog.Restore(document, limitsStay)) else it }
     }
 
     fun openPhone(saving: Boolean) {
@@ -230,8 +238,8 @@ class BackupViewModel @Inject constructor(
             return
         }
         server = started
-        val url = "http://$ip:${started.listeningPort}/?k=${started.key}"
-        _state.update { it.copy(dialog = BackupDialog.Phone(saving, QrCodeGenerator.generate(url, 512), url)) }
+        val url = "http://$ip:${started.listeningPort}"
+        _state.update { it.copy(dialog = BackupDialog.Phone(saving, QrCodeGenerator.generate(started.qrLink(url), 512), url, started.code)) }
     }
 
     fun restore(document: BackupDocument, parts: Set<BackupPart>, sections: Set<String>) {

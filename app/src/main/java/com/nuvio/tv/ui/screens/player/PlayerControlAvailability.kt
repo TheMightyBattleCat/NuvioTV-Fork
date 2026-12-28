@@ -14,7 +14,8 @@ internal fun playerControlAvailability(
     timeline: PlaybackTimelineState,
     nativeVideoSelected: Boolean,
     appliedTunneling: Boolean = false,
-    reportsAvailable: Boolean = IssueReports.available
+    reportsAvailable: Boolean = IssueReports.available,
+    canWatchElsewhere: Boolean = false
 ): Set<PlayerControlAction> = buildSet {
     addAll(listOf(PlayerControlAction.PLAY_PAUSE, PlayerControlAction.STATS,
         PlayerControlAction.SOURCES, PlayerControlAction.MORE,
@@ -22,6 +23,7 @@ internal fun playerControlAvailability(
         PlayerControlAction.SPEED))
     if (!state.isServerStream) add(PlayerControlAction.EXTERNAL)
     if (state.serverQuality != null) add(PlayerControlAction.QUALITY)
+    if (canWatchElsewhere) add(PlayerControlAction.WATCH_ELSEWHERE)
     if (!timeline.isLive && timeline.duration > 0L) add(PlayerControlAction.RESTART)
     if (state.currentSeason != null && state.currentEpisode != null) add(PlayerControlAction.EPISODES)
     if (state.chapters.isNotEmpty()) add(PlayerControlAction.CHAPTERS)

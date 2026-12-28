@@ -4,23 +4,19 @@ import android.view.KeyEvent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -37,14 +33,13 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.role
-import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.nuvio.tv.ui.light.Card
-import com.nuvio.tv.ui.light.CardDefaults
 import androidx.tv.material3.Icon
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
@@ -53,23 +48,14 @@ import com.nuvio.tv.core.streamrules.ListSort
 import com.nuvio.tv.core.streamrules.ReasonKind
 import com.nuvio.tv.core.streamrules.SourceType
 import com.nuvio.tv.core.streamrules.Tier
-import com.nuvio.tv.ui.components.NuvioDialog
 import com.nuvio.tv.ui.components.fileSizeBadgeNumber
-import com.nuvio.tv.ui.screens.settings.SettingsDialogActionButton
-import com.nuvio.tv.ui.screens.settings.SettingsDialogActionRow
 import com.nuvio.tv.ui.screens.settings.SettingsPickerOption
 import com.nuvio.tv.ui.screens.settings.SettingsSingleChoiceDialog
-import com.nuvio.tv.ui.screens.settings.settingsPickerRow
-import com.nuvio.tv.ui.screens.settings.settingsPickerRowBorder
-import com.nuvio.tv.ui.screens.settings.settingsPickerRowColors
-import com.nuvio.tv.ui.screens.settings.settingsPickerText
 import com.nuvio.tv.ui.theme.NuvioTheme
 import com.nuvio.tv.ui.streamchoice.ReasonText
 import com.nuvio.tv.core.streamrules.ViewingStyle
 import com.nuvio.tv.ui.util.contentTextDirection
 import com.nuvio.tv.ui.util.onMenuKey
-import com.nuvio.tv.ui.v2.components.ArcLook
-import com.nuvio.tv.ui.v2.components.arcLook
 
 @Composable
 internal fun tierTitle(tier: Tier, view: StreamListView): String = when {
@@ -141,37 +127,51 @@ internal fun StreamTierHeading(title: String, end: String?, modifier: Modifier =
 internal fun StreamReasonLine(info: StreamRowInfo?, focused: Boolean) {
     info ?: return
     val res = LocalContext.current.resources
-    when (info.tier) {
-        Tier.BEST -> {
-            val words = remember(info.reasons, res) { ReasonText.line(res, info.reasons.filter { it.kind != ReasonKind.MAY_BUFFER }) }
-            if (words.isNotBlank()) Text(
-                text = "${ReasonText.whyLabel(res)} · $words",
-                style = MaterialTheme.typography.bodySmall,
-                color = NuvioTheme.extendedColors.textSecondary,
-                maxLines = if (focused) 3 else 1,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
-        Tier.HIDDEN_BY_STYLE, Tier.HIDDEN_FOR_TV -> {
-            val words = remember(info.reasons, res) { ReasonText.line(res, info.reasons) }
-            if (words.isNotBlank()) Text(
-                text = words,
-                style = MaterialTheme.typography.bodySmall,
-                color = NuvioTheme.extendedColors.textSecondary
-            )
-        }
-        else -> Unit
-    }
-    if (info.warnsOfSpeed) Text(
-        text = ReasonText.reason(res, com.nuvio.tv.core.streamrules.Reason(ReasonKind.MAY_BUFFER)).orEmpty(),
+    val words = remember(info, res) { rowReason(res, info) }
+    val hidden = info.tier == Tier.HIDDEN_BY_STYLE || info.tier == Tier.HIDDEN_FOR_TV
+    if (words != null) Text(
+        text = words,
         style = MaterialTheme.typography.bodySmall,
-        color = NuvioTheme.colors.Warning
+        color = NuvioTheme.extendedColors.textSecondary,
+        maxLines = if (hidden) Int.MAX_VALUE else if (focused) 3 else 1,
+        overflow = TextOverflow.Ellipsis
     )
+    if (info.warnsOfSpeed) WarningLine(mayBufferText())
     if (info.alsoOn > 0) Text(
         text = pluralStringResource(R.plurals.stream_list_also_on, info.alsoOn, info.alsoOn),
         style = MaterialTheme.typography.labelSmall,
         color = NuvioTheme.extendedColors.textTertiary
     )
+}
+
+/** The first of [facts], longest first, that fits on one line; where none does, the longest on two. */
+@Composable
+private fun PlayBestFacts(setIn: String?, facts: List<String>) {
+    val style = MaterialTheme.typography.bodySmall
+    val strong = NuvioTheme.colors.TextPrimary
+    val measurer = rememberTextMeasurer(cacheSize = 0)
+    val lines = remember(setIn, facts, strong) {
+        facts.map { fact ->
+            buildAnnotatedString {
+                if (setIn != null) withStyle(SpanStyle(color = strong, fontWeight = FontWeight.SemiBold)) { append(setIn) }
+                if (setIn != null && fact.isNotEmpty()) append(" · ")
+                append(fact)
+            }
+        }
+    }
+    BoxWithConstraints {
+        val width = constraints.maxWidth
+        val text = remember(lines, style, width) {
+            lines.firstOrNull { measurer.measure(it, style, softWrap = false, maxLines = 1).size.width <= width } ?: lines.first()
+        }
+        if (text.isNotEmpty()) Text(
+            text = text,
+            style = style,
+            color = NuvioTheme.extendedColors.textSecondary,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
 }
 
 @Composable
@@ -182,18 +182,33 @@ internal fun PlayBestRow(
     focusRequester: FocusRequester,
     onFocusChanged: (Boolean) -> Unit,
     onUpKey: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    nameAddon: Boolean = false
 ) {
     var focused by remember { mutableStateOf(false) }
     val res = LocalContext.current.resources
-    val title = best.addonFirstPick?.let { stringResource(R.string.stream_list_play_addon_pick, it) }
-        ?: stringResource(R.string.stream_list_play_best)
-    val reasons = remember(best, showSize, res) {
-        val size = best.stream.behaviorHints?.videoSize?.takeIf { showSize && it > 0 }?.let {
+    val words = remember(best) { PlayBestWords.of(best.reasons) }
+    val byOrder = words.byOrder && best.addonFirstPick == null
+    val title = when {
+        best.addonFirstPick != null -> stringResource(R.string.stream_list_play_addon_pick, best.addonFirstPick)
+        byOrder -> stringResource(R.string.stream_list_play_from, best.stream.addonName)
+        else -> stringResource(R.string.stream_list_play_best)
+    }
+    val setIn = if (byOrder) stringResource(R.string.stream_list_set_in, stringResource(R.string.source_priority_title)) else null
+    val size = remember(best, showSize, res) {
+        best.stream.behaviorHints?.videoSize?.takeIf { showSize && it > 0 }?.let {
             val (number, inGb) = fileSizeBadgeNumber(it, com.nuvio.tv.core.debrid.StreamTextSizeParser.writesDecimalSize(best.stream, it))
             res.getString(if (inGb) R.string.unit_size_gb else R.string.unit_size_mb).format(number)
         }
-        listOfNotNull(ReasonText.line(res, best.reasons).ifBlank { null }, size).joinToString(" · ")
+    }
+    // Without the block beside the list the button is the only place for the rest.
+    val lines = remember(best, res, nameAddon, size) {
+        val rest = if (nameAddon) null else ReasonText.line(res, words.beside)
+        (0..PlayBestWords.SHORTEST).map { shorter -> listOfNotNull(words.facts(res, shorter), rest, size).filter { it.isNotBlank() }.joinToString(" · ") }
+    }
+    // Said once: not when the title or the reasons name the add-on already.
+    val addon = best.stream.addonName.takeIf {
+        nameAddon && it.isNotBlank() && best.addonFirstPick == null && best.reasons.none { r -> r.kind == ReasonKind.SOURCE_PRIORITY || r.kind == ReasonKind.ADDON_ORDER }
     }
     StreamResultSurface(
         onClick = onClick,
@@ -230,14 +245,16 @@ internal fun PlayBestRow(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-                if (reasons.isNotBlank()) Text(
-                    text = reasons,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = NuvioTheme.extendedColors.textSecondary,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
+                PlayBestFacts(setIn, lines)
             }
+            if (addon != null) Text(
+                text = addon,
+                style = MaterialTheme.typography.bodySmall.copy(textDirection = addon.contentTextDirection()),
+                color = NuvioTheme.extendedColors.textSecondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.widthIn(max = 120.dp)
+            )
         }
     }
 }
@@ -380,176 +397,18 @@ internal fun StreamSortDialog(
     )
 }
 
-@Composable
-private fun groupTitle(group: FilterGroup): String = stringResource(
-    when (group) {
-        FilterGroup.QUICK -> R.string.stream_list_group_quick
-        FilterGroup.PICTURE -> R.string.stream_list_group_picture
-        FilterGroup.SOURCE -> R.string.stream_list_group_source
-        FilterGroup.SOUND -> R.string.stream_list_group_sound
-        FilterGroup.VIDEO -> R.string.stream_list_group_video
-    }
-)
-
-@Composable
-private fun keyTitle(key: FilterKey): String = stringResource(
-    when (key) {
-        FilterKey.READY -> R.string.stream_list_key_ready
-        FilterKey.DV_ONLY -> R.string.stream_list_key_dv_only
-        FilterKey.DV_HDR10 -> R.string.stream_list_key_dv_hdr10
-        FilterKey.HDR10_PLUS -> R.string.stream_list_key_hdr10_plus
-        FilterKey.HDR10 -> R.string.stream_list_key_hdr10
-        FilterKey.SDR -> R.string.stream_list_key_sdr
-        FilterKey.REMUX -> R.string.stream_list_key_remux
-        FilterKey.BLURAY -> R.string.stream_list_key_bluray
-        FilterKey.WEB_DL -> R.string.stream_list_key_web_dl
-        FilterKey.ATMOS -> R.string.stream_list_key_atmos
-        FilterKey.TRUEHD -> R.string.stream_list_key_truehd
-        FilterKey.DTS_X -> R.string.stream_list_key_dts_x
-        FilterKey.DTS_HD_MA -> R.string.stream_list_key_dts_hd_ma
-        FilterKey.DTS -> R.string.stream_list_key_dts
-        FilterKey.DOLBY_DIGITAL -> R.string.stream_list_key_dolby_digital
-        FilterKey.HEVC -> R.string.stream_list_key_hevc
-        FilterKey.H264 -> R.string.stream_list_key_h264
-        FilterKey.AV1 -> R.string.stream_list_key_av1
-        FilterKey.VC1 -> R.string.stream_list_key_vc1
-        FilterKey.VP9 -> R.string.stream_list_key_vp9
-        FilterKey.HI10P -> R.string.stream_list_key_hi10p
-    }
-)
-
-@Composable
-private fun FilterRowItem(row: FilterRow, onClick: () -> Unit, focusRequester: FocusRequester?) {
-    var focused by remember { mutableStateOf(false) }
-    val title = keyTitle(row.key)
-    val value = stringResource(
-        when {
-            row.hiddenForTv -> R.string.stream_list_filter_tv
-            row.state == FilterState.ONLY -> R.string.stream_list_filter_only
-            row.state == FilterState.HIDE -> R.string.stream_list_filter_hide
-            else -> R.string.stream_list_filter_show
-        }
-    )
-    val set = row.state != FilterState.SHOW
-    Card(
-        onClick = { if (!row.hiddenForTv) onClick() },
-        modifier = Modifier
-            .fillMaxWidth()
-            .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
-            .onFocusChanged { focused = it.isFocused }
-            .settingsPickerRow(focused, set)
-            .semantics { role = Role.Button },
-        colors = settingsPickerRowColors(set),
-        border = settingsPickerRowBorder(),
-        shape = CardDefaults.shape(RoundedCornerShape(10.dp)),
-        scale = CardDefaults.scale(focusedScale = 1f)
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = NuvioTheme.spacing.md, vertical = NuvioTheme.spacing.sm),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(NuvioTheme.spacing.sm)
-        ) {
-            val rest = if (row.hiddenForTv) NuvioTheme.colors.TextSecondary else NuvioTheme.colors.TextPrimary
-            Row(
-                modifier = Modifier.weight(1f),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(NuvioTheme.spacing.sm)
-            ) {
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.bodyMedium.copy(textDirection = title.contentTextDirection()),
-                    color = settingsPickerText(rest, focused),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f, fill = false)
-                )
-                Text(
-                    text = row.count.toString(),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = settingsPickerText(NuvioTheme.colors.TextSecondary, focused)
-                )
-            }
-            Text(
-                text = value,
-                style = MaterialTheme.typography.labelMedium.copy(fontWeight = if (set) FontWeight.SemiBold else FontWeight.Medium),
-                color = settingsPickerText(if (set) NuvioTheme.colors.Secondary else NuvioTheme.colors.TextSecondary, focused, if (set && arcLook() != ArcLook.PURE_BLACK) NuvioTheme.colors.Secondary else null),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.widthIn(max = 160.dp)
-            )
-        }
-    }
+/** Why a stream is hidden or belongs to another title, else why the top one won. */
+private fun rowReason(res: android.content.res.Resources, info: StreamRowInfo): String? {
+    val own = info.ownReasons
+    if (own.isNotEmpty()) return ReasonText.line(res, own).ifBlank { null }
+    if (info.tier != Tier.BEST) return null
+    return ReasonText.line(res, info.reasons.filter { it.kind != ReasonKind.MAY_BUFFER }).ifBlank { null }?.let { "${ReasonText.whyLabel(res)} · $it" }
 }
 
-@Composable
-internal fun StreamFilterDialog(
-    view: StreamListView,
-    onCycle: (FilterKey) -> Unit,
-    onClear: () -> Unit,
-    onDismiss: () -> Unit
-) {
-    val firstFocus = remember { FocusRequester() }
-    LaunchedEffect(Unit) { runCatching { firstFocus.requestFocus() } }
-    val byGroup = view.filterRows.groupBy { it.key.group }
-    val left = listOf(FilterGroup.QUICK, FilterGroup.PICTURE, FilterGroup.SOURCE).filter { it in byGroup }
-    val right = listOf(FilterGroup.SOUND, FilterGroup.VIDEO).filter { it in byGroup }
-    val firstKey = view.filterRows.firstOrNull { !it.hiddenForTv }?.key
-    NuvioDialog(
-        onDismiss = onDismiss,
-        title = stringResource(R.string.stream_list_filter_title),
-        subtitle = if (view.filterCount > 0) stringResource(R.string.stream_list_filter_subtitle, view.matched, view.total)
-            else pluralStringResource(R.plurals.stream_list_count, view.total, view.total),
-        width = 760.dp,
-        suppressFirstKeyUp = false,
-        usePlatformDefaultWidth = false,
-        contentSpacing = NuvioTheme.spacing.md
-    ) {
-        Row(
-            // The notes and buttons are measured first, so they stay on screen however short the window is.
-            modifier = Modifier.fillMaxWidth().weight(1f, fill = false).heightIn(max = 440.dp),
-            horizontalArrangement = Arrangement.spacedBy(NuvioTheme.spacing.lg)
-        ) {
-            for (column in listOf(left, right)) {
-                LazyColumn(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(NuvioTheme.spacing.xxs)
-                ) {
-                    for (group in column) {
-                        item(key = "g-$group") {
-                            Text(
-                                text = groupTitle(group).uppercase(),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = NuvioTheme.extendedColors.textTertiary,
-                                modifier = Modifier.padding(start = NuvioTheme.spacing.md, end = NuvioTheme.spacing.md, top = NuvioTheme.spacing.sm, bottom = NuvioTheme.spacing.xxs)
-                            )
-                        }
-                        items(byGroup.getValue(group), key = { it.key }) { row ->
-                            FilterRowItem(row, onClick = { onCycle(row.key) }, focusRequester = if (row.key == firstKey) firstFocus else null)
-                        }
-                    }
-                }
-            }
-        }
-        if (FilterGroup.SOUND in byGroup) Text(
-            text = stringResource(R.string.stream_list_filter_note),
-            style = MaterialTheme.typography.bodySmall,
-            color = NuvioTheme.colors.TextSecondary
-        )
-        SettingsDialogActionRow {
-            SettingsDialogActionButton(text = stringResource(R.string.stream_list_filter_clear), onClick = onClear, enabled = view.filterCount > 0)
-            SettingsDialogActionButton(text = stringResource(R.string.stream_list_filter_done), onClick = onDismiss, primary = true)
-        }
-    }
-}
-
-/** The panel's reason line for a row: why the top one won, a buffering warning, or why a stream is hidden. */
+/** The panel's reason line for a row, with a buffering warning and the other add-ons that have it. */
 internal fun streamReasonText(res: android.content.res.Resources, info: StreamRowInfo?): String? {
     info ?: return null
-    val text = when (info.tier) {
-        Tier.BEST -> ReasonText.line(res, info.reasons.filter { it.kind != ReasonKind.MAY_BUFFER }).takeIf { it.isNotBlank() }?.let { "${ReasonText.whyLabel(res)} · $it" }
-        Tier.HIDDEN_BY_STYLE, Tier.HIDDEN_FOR_TV -> ReasonText.line(res, info.reasons).takeIf { it.isNotBlank() }
-        else -> null
-    }
+    val text = rowReason(res, info)
     val also = if (info.alsoOn > 0) res.getQuantityString(R.plurals.stream_list_also_on, info.alsoOn, info.alsoOn) else null
     val slow = if (info.warnsOfSpeed) ReasonText.reason(res, com.nuvio.tv.core.streamrules.Reason(ReasonKind.MAY_BUFFER)) else null
     return listOfNotNull(text, slow, also).joinToString(" · ").ifBlank { null }

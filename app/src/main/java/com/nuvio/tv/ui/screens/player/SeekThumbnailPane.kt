@@ -112,7 +112,7 @@ private fun SeekThumbnailLabel(chapters: List<PlayerChapter>, positionMs: Long, 
         overflow = TextOverflow.Ellipsis,
         modifier = modifier
             .widthIn(max = 560.dp)
-            .thumbnailSurface(shape)
+            .thumbnailSurface(shape, text = true)
             .padding(horizontal = NuvioTheme.spacing.md, vertical = NuvioTheme.spacing.xs)
     )
 }
@@ -159,8 +159,8 @@ private fun AboveSeekBar(
 }
 
 @Composable
-private fun Modifier.thumbnailSurface(shape: Shape): Modifier =
-    if (LocalV2Appearance.current != null) clip(shape).nuvioGlass(GlassRole.HUD, shape = shape)
+private fun Modifier.thumbnailSurface(shape: Shape, text: Boolean = false): Modifier =
+    if (LocalV2Appearance.current != null) clip(shape).nuvioGlass(GlassRole.HUD, shape = shape, overFilm = text)
     else clip(shape).then(Modifier.arcSurface(SurfaceKind.PLAIN, shape, Color.Black.copy(alpha = 0.85f)))
 
 @Composable
@@ -183,13 +183,15 @@ private fun croppedPainter(shown: SeekThumbnails.Shown?): BitmapPainter? {
 /**
  * Thumbnails above the seek bar while a seek key is held: a strip once the title's coverage is stored, a single
  * picture until then. While paused, the picture of the last tap stays up, so the viewer can step back and forth
- * and look. A tap during playback shows nothing. The centre picture follows the glide's published position (a few
+ * and look. A tap during playback shows nothing, except on Confirm with OK, where it stays until OK, Back or the
+ * end of the wait. The centre picture follows the glide's published position (a few
  * times a second); the strip slides with the cursor every frame.
  */
 @Composable
 fun SeekThumbnailOverlayHost(
     uiState: PlayerUiState,
     viewModel: PlayerViewModel,
+    barShown: Boolean,
     modifier: Modifier = Modifier
 ) {
     val timeline by viewModel.playbackTimeline.collectAsState()
@@ -200,7 +202,8 @@ fun SeekThumbnailOverlayHost(
         pendingPositionMs = uiState.pendingPreviewSeekPosition,
         gliding = gliding,
         playing = uiState.isPlaying,
-        barShown = uiState.showControls || uiState.showSeekOverlay
+        barShown = barShown,
+        waitsForOk = uiState.seekWaitsForOk
     )
     val durationMs = timeline.duration
     DisposableEffect(Unit) { onDispose { SeekThumbnailOverlay.visible = false } }
@@ -409,7 +412,7 @@ fun SeekThumbnailProgressHint(
         Box(
             modifier = Modifier
                 .then(
-                    if (LocalV2Appearance.current != null) Modifier.clip(shape).nuvioGlass(GlassRole.HUD, shape = shape)
+                    if (LocalV2Appearance.current != null) Modifier.clip(shape).nuvioGlass(GlassRole.HUD, shape = shape, overFilm = true)
                     else Modifier.clip(shape).then(Modifier.arcSurface(SurfaceKind.PLAIN, shape, Color.Black.copy(alpha = 0.7f)))
                 )
                 .padding(horizontal = 10.dp, vertical = 4.dp)

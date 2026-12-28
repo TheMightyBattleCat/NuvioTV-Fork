@@ -27,6 +27,17 @@ internal class PartyPlayerBridge(
     private val runtime: PartyRuntime,
 ) : PartyPlayer {
 
+    /** The player is being left for good. Nothing it does from now on is meant for the others. */
+    var left = false
+        private set
+    internal var onLeaving: () -> Unit = {}
+
+    fun leaves() {
+        if (left) return
+        left = true
+        onLeaving()
+    }
+
     /** True while the party, not the person at this device, has playback paused. */
     var partyPaused: Boolean = false
         private set
@@ -217,9 +228,13 @@ internal fun PartyPlayerBinding(viewModel: PlayerViewModel) {
 
     DisposableEffect(bridge) {
         controller.partyBridge = bridge
-        onDispose {
+        val leaving = {
             runtime.session.detachPlayer(bridge)
             runtime.nuvio.detachPlayer(bridge)
+        }
+        bridge.onLeaving = leaving
+        onDispose {
+            leaving()
             controller.partyBridge = null
         }
     }
@@ -231,6 +246,7 @@ internal fun PartyPlayerBinding(viewModel: PlayerViewModel) {
         null
     }
     LaunchedEffect(playing, partyState.isActive) {
+        if (bridge.left) return@LaunchedEffect
         val media = if (playing != null) controller.partyMedia() else null
         if (media == null) {
             runtime.session.detachPlayer(bridge)

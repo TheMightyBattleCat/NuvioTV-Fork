@@ -1,5 +1,7 @@
 package com.nuvio.tv.ui.screens.home
 
+import com.nuvio.tv.core.catalog.BuiltInCatalogs
+import com.nuvio.tv.domain.model.ScoreSource
 import com.nuvio.tv.domain.model.catalogTypeKey
 import com.nuvio.tv.domain.model.catalogRowLegacyKey
 import com.nuvio.tv.domain.model.Addon
@@ -155,7 +157,8 @@ internal fun HomeViewModel.replaceCatalogRow(key: String, row: CatalogRow) {
                     newItem.copy(
                         mdbListRatings = prev.mdbListRatings,
                         mdbListRatingOrder = prev.mdbListRatingOrder,
-                        imdbRating = prev.mdbListRatings.imdb?.toFloat() ?: newItem.imdbRating
+                        imdbRating = prev.mdbListRatings.imdb?.toFloat() ?: newItem.imdbRating,
+                        scoreSource = if (prev.mdbListRatings.imdb != null) ScoreSource.IMDB else newItem.scoreSource
                     )
                 } else newItem
             }
@@ -260,17 +263,18 @@ internal fun HomeViewModel.rebuildCatalogOrder(addons: List<Addon>) {
 
     if (followAddonsOrderEnabled) {
         // In follow addons order mode, addon catalogs always stay in manifest order.
-        // Collections are positioned based on their relative position in saved order.
+        // Collections and Arc's own rows are positioned based on their relative position in saved order.
         val savedValid = homeCatalogOrderKeys
             .asSequence()
             .filter { it in allAvailable }
             .distinct()
             .toList()
 
-        val collectionKeysSet = collectionKeys.toSet()
+        val (ownRows, addonRows) = defaultOrder.partition(BuiltInCatalogs::isBuiltInKey)
+        val freeKeys = ownRows + collectionKeys
 
         if (savedValid.isNotEmpty()) {
-            val result = mergeFollowingAddonOrder(savedValid, defaultOrder, collectionKeys, collectionKeysSet)
+            val result = mergeFollowingAddonOrder(savedValid, addonRows, freeKeys)
 
             // Normalize: push collections that ended up mid-addon-block to the block boundary
             val addonKeyToOwner = buildAddonKeyOwnerMap(addons)
@@ -508,7 +512,7 @@ private fun normalizeCollectionBoundaries(
         var i = 0
         while (i < result.size) {
             val key = result[i]
-            if (!key.startsWith("collection_")) {
+            if (!BuiltInCatalogs.movesFreely(key)) {
                 i++
                 continue
             }
@@ -519,7 +523,7 @@ private fun normalizeCollectionBoundaries(
                 result.removeAt(i)
                 var insertPos = i
                 while (insertPos < result.size &&
-                    !result[insertPos].startsWith("collection_") &&
+                    !BuiltInCatalogs.movesFreely(result[insertPos]) &&
                     addonKeyToOwner[result[insertPos]] == prevOwner
                 ) {
                     insertPos++
@@ -537,14 +541,14 @@ private fun normalizeCollectionBoundaries(
 
 private fun findOwnerBefore(order: List<String>, index: Int, owners: Map<String, String>): String? {
     for (j in index - 1 downTo 0) {
-        if (!order[j].startsWith("collection_")) return owners[order[j]]
+        if (!BuiltInCatalogs.movesFreely(order[j])) return owners[order[j]]
     }
     return null
 }
 
 private fun findOwnerAfter(order: List<String>, index: Int, owners: Map<String, String>): String? {
     for (j in index + 1 until order.size) {
-        if (!order[j].startsWith("collection_")) return owners[order[j]]
+        if (!BuiltInCatalogs.movesFreely(order[j])) return owners[order[j]]
     }
     return null
 }

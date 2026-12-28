@@ -38,8 +38,6 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
@@ -69,6 +67,7 @@ import com.nuvio.tv.ui.screens.settings.SettingsDialogActionRow
 import com.nuvio.tv.ui.screens.settings.SettingsGroupCard
 import com.nuvio.tv.ui.screens.settings.SettingsToggleRow
 import com.nuvio.tv.ui.theme.NuvioTheme
+import com.nuvio.tv.ui.theme.smallText
 import java.util.Date
 
 /** Puts focus back on the row that opened a dialog, the QR panel or the PIN screen once it closes. */
@@ -92,8 +91,6 @@ internal fun ReturnFocusWhenClosed(state: BackupUiState, opener: FocusRequester?
 @Composable
 internal fun BackupPhoneOverlay(state: BackupUiState, viewModel: BackupViewModel, modifier: Modifier = Modifier) {
     val phone = state.dialog as? BackupDialog.Phone ?: return
-    // The page closes when Arc leaves the screen, not only when the code is closed.
-    LifecycleEventEffect(Lifecycle.Event.ON_STOP) { viewModel.dismissDialog() }
     QrCodeOverlay(
         qrBitmap = phone.qr,
         serverUrl = phone.url,
@@ -101,6 +98,7 @@ internal fun BackupPhoneOverlay(state: BackupUiState, viewModel: BackupViewModel
             if (phone.saving) R.string.backup_phone_save_instruction else R.string.backup_phone_restore_instruction
         ),
         onClose = viewModel::dismissDialog,
+        code = phone.code,
         modifier = modifier
     )
 }
@@ -244,7 +242,7 @@ internal fun BackupFlow(state: BackupUiState, viewModel: BackupViewModel) {
             }
             LaunchedEffect(Unit) { runCatching { first.requestFocus() } }
         }
-        is BackupDialog.Restore -> RestoreDialog(dialog.document, viewModel)
+        is BackupDialog.Restore -> RestoreDialog(dialog.document, dialog.limitsStay, viewModel)
         BackupDialog.WhereFrom -> NuvioDialog(
             onDismiss = viewModel::dismissDialog,
             title = stringResource(R.string.backup_signin_button),
@@ -306,7 +304,7 @@ private fun SummaryRow(title: String, subtitle: String, subtitleLines: Int = 2) 
 }
 
 @Composable
-private fun RestoreDialog(document: BackupDocument, viewModel: BackupViewModel) {
+private fun RestoreDialog(document: BackupDocument, limitsStay: Boolean, viewModel: BackupViewModel) {
     val context = LocalContext.current
     val header = document.header
     val available = buildList {
@@ -357,7 +355,9 @@ private fun RestoreDialog(document: BackupDocument, viewModel: BackupViewModel) 
             available.forEachIndexed { index, part ->
                 if (part == BackupPart.DEVICE) sectionRows()
                 val subtitle = when (part) {
-                    BackupPart.PROFILES -> stringResource(R.string.backup_part_profiles_sub)
+                    BackupPart.PROFILES -> stringResource(
+                        if (limitsStay) R.string.backup_part_profiles_limits else R.string.backup_part_profiles_sub
+                    )
                     BackupPart.SETTINGS -> stringResource(R.string.backup_part_settings_sub)
                     BackupPart.SECRETS -> stringResource(R.string.backup_part_secrets_needs_pin)
                     BackupPart.HISTORY -> stringResource(
@@ -589,7 +589,7 @@ private fun BackupPinOverlay(
                         Text(
                             text = backHint,
                             color = NuvioTheme.colors.TextTertiary,
-                            fontSize = 14.sp,
+                            fontSize = smallText(14.sp),
                             fontWeight = FontWeight.Medium,
                             textAlign = TextAlign.Center
                         )

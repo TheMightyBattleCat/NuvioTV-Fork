@@ -1,5 +1,6 @@
 package com.nuvio.tv.data.mediaserver
 
+import com.nuvio.tv.core.player.FrameRateUtils
 import com.nuvio.tv.core.tracking.TrackingExternalIds
 import com.nuvio.tv.domain.model.ContentType
 import com.nuvio.tv.domain.model.Meta
@@ -239,7 +240,9 @@ data class ServerCandidate(
     val durationMs: Long? = null,
     /** The default audio track's channel layout, such as "5.1", when the server reports it. */
     val audioChannels: String? = null,
-    val media: ServerMediaFacts = ServerMediaFacts()
+    val media: ServerMediaFacts = ServerMediaFacts(),
+    /** Frames per second of the picture as the server's own scan has it; null when it does not say. */
+    val frameRate: Float? = null
 )
 
 /**
@@ -348,9 +351,28 @@ class ServerPlaybackSession(
     /** What this session converts to; null when it plays the original or the server decided by itself. */
     val quality: ServerVideoQuality? = null,
     /** The file's own video codec, also while it is converted. */
-    val sourceVideoCodec: String? = null
+    val sourceVideoCodec: String? = null,
+    /** Frames per second of the file the server chose, by its own scan; null when it does not say. */
+    val frameRate: Float? = null,
+    val videoWidth: Int? = null,
+    val videoHeight: Int? = null,
+    /** The kind of picture in that file; null when the server does not say, unknown when it only knows it is HDR. */
+    val dynamicRange: FrameRateUtils.FilmDynamicRange? = null
 ) {
     override fun toString(): String = "ServerPlaybackSession(item=${target.item.itemId}, method=$playMethod)"
+}
+
+/** Why the server closed a playback session by itself. */
+enum class ServerSessionEnd {
+    PAUSED_TOO_LONG,
+    /** The server no longer knows the session: it idled out, or the server restarted. */
+    FORGOTTEN,
+    BY_ADMIN,
+    OTHER;
+
+    /** The viewer pressing play may open a new session; the other ends are the server's decision to stop. */
+    val startsOver: Boolean
+        get() = this == PAUSED_TOO_LONG || this == FORGOTTEN
 }
 
 enum class ServerSegmentKind {
@@ -428,7 +450,9 @@ class ServerException(
     val detail: String? = null,
     val httpStatus: Int? = null,
     val address: String? = null,
-    val code: String? = null
+    val code: String? = null,
+    /** Silo's word for who ended a playback session, such as "admin". */
+    val reason: String? = null
 ) : Exception(message ?: failure.name)
 
 /** A failure for a log line: its kind, HTTP status, Silo's problem code and whether the network failed. */

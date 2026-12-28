@@ -2,6 +2,16 @@
 
 package com.nuvio.tv.ui.screens.settings
 
+import androidx.compose.material.icons.filled.Description
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.Hub
+import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material.icons.filled.Reorder
+import androidx.compose.material.icons.filled.Tv
+import androidx.compose.material.icons.filled.Subtitles
+import androidx.compose.material.icons.automirrored.filled.ViewList
+import androidx.compose.material.icons.automirrored.filled.PlaylistPlay
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import com.nuvio.tv.ui.light.movingWidth
 import com.nuvio.tv.ui.light.movingHeight
 import com.nuvio.tv.ui.util.isRtlLayout
@@ -67,6 +77,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -157,6 +168,8 @@ internal data class SettingsSectionSpec(
 
 internal const val SETTINGS_DETAIL_FOCUS_DELAY_MS = 120L
 private const val SETTINGS_JUMP_TIMEOUT_MS = 3_000L
+/** A section still opening can bring the row a moment after the page was walked. */
+private const val SETTINGS_JUMP_LATE_ROW_MS = 1_000L
 private const val SETTINGS_JUMP_NOTICE_MS = 5_000L
 private const val SETTINGS_JUMP_GLOW_MS = 1_600L
 // The rail gets the same treatment as the options pane: bring the item into view, then keep
@@ -171,7 +184,10 @@ private const val SETTINGS_RAIL_FOCUS_RETRY_WINDOW_MS = 200L
 private const val NO_RAIL_FALLBACK = -1L
 private const val SETTINGS_DETAIL_ANIM_IN_DURATION_MS = 200
 private const val SETTINGS_DETAIL_ANIM_OUT_DURATION_MS = 180
-internal const val SETTINGS_PANE_SETTLE_MS = 160L
+internal const val SETTINGS_PANE_SETTLE_MS = 100L
+/** While one press follows another quickly, so that no page is begun between two of them. */
+internal const val SETTINGS_PANE_SETTLE_QUICK_MS = 160L
+private const val SETTINGS_QUICK_PRESS_MS = 200L
 private const val SETTINGS_TRAIL_SETTLE_MS = 600L
 
 /** The open Settings page for a crash report, which otherwise only says "settings". */
@@ -182,8 +198,11 @@ internal fun settingsTrail(category: SettingsCategory, section: IntegrationSetti
  * How long the options next to the menu wait before showing [target]. Moving along the menu shows a
  * category's options once focus rests on it, so passing through does not build every page on the way.
  */
-internal fun settingsPaneSettleMs(shown: SettingsCategory, target: SettingsCategory, movingAlongMenu: Boolean): Long =
-    if (shown != target && movingAlongMenu) SETTINGS_PANE_SETTLE_MS else 0L
+internal fun settingsPaneSettleMs(shown: SettingsCategory, target: SettingsCategory, movingAlongMenu: Boolean, sinceLastMove: Long = Long.MAX_VALUE): Long = when {
+    shown == target || !movingAlongMenu -> 0L
+    sinceLastMove < SETTINGS_QUICK_PRESS_MS -> SETTINGS_PANE_SETTLE_QUICK_MS
+    else -> SETTINGS_PANE_SETTLE_MS
+}
 
 /**
  * How long a focus hand-over waits before its first request. Options already showing the category take
@@ -242,6 +261,12 @@ private fun settingsSectionSpec(category: SettingsCategory): SettingsSectionSpec
     SettingsCategory.ABOUT -> SettingsSectionSpec(category, stringResource(R.string.about_title), Icons.Default.Info, destination = SettingsSectionDestination.Inline)
     SettingsCategory.DEBUG -> SettingsSectionSpec(category, stringResource(R.string.settings_debug), Icons.Default.BugReport, destination = SettingsSectionDestination.Inline)
     SettingsCategory.EXPERIENCE -> SettingsSectionSpec(category, stringResource(R.string.settings_experience), Icons.Default.Tune, destination = SettingsSectionDestination.Inline)
+    SettingsCategory.SOUND -> SettingsSectionSpec(category, stringResource(R.string.settings_menu_sound), Icons.AutoMirrored.Filled.VolumeUp, destination = SettingsSectionDestination.Inline)
+    SettingsCategory.SUBTITLES -> SettingsSectionSpec(category, stringResource(R.string.settings_menu_subtitles), Icons.Default.Subtitles, destination = SettingsSectionDestination.Inline)
+    SettingsCategory.PICTURE -> SettingsSectionSpec(category, stringResource(R.string.settings_menu_picture), Icons.Default.Tv, destination = SettingsSectionDestination.Inline)
+    SettingsCategory.HELP -> SettingsSectionSpec(category, stringResource(R.string.settings_menu_help), Icons.Default.Info, destination = SettingsSectionDestination.Inline)
+    SettingsCategory.MY_ACCOUNT, SettingsCategory.SOURCE_CHOICE, SettingsCategory.SOURCE_CARDS, SettingsCategory.TORRENTS ->
+        SettingsSectionSpec(category, stringResource(category.searchTitle()), destination = SettingsSectionDestination.Inline)
 }
 
 @Composable
@@ -289,13 +314,18 @@ fun SettingsScreen(
             reportsAvailable = IssueReports.available
         )
     }
-    val visibleSections = visibleCategories.map { category -> settingsSectionSpec(category) }
+    val pages = remember(visibleCategories, isEssentialMode) { reachableSettingsPages(visibleCategories, isEssentialMode, IssueReports.available) }
+    val visibleSections = visibleCategories.map { category ->
+        settingsSectionSpec(category).copy(title = stringResource(category.menuTitle(isEssentialMode)))
+    }
+    // The page that opens Quality rules and Formats.
+    val rulesHome = if (isEssentialMode) SettingsCategory.PLAYBACK else SettingsCategory.SOURCE_CHOICE
 
     val isRtl = isRtlLayout()
     val isHorizonStyle = NuvioTheme.settingsUiStyle == SettingsUiStyle.HORIZON
     var selectedCategory by rememberSaveable {
         mutableStateOf(
-            visibleCategories.firstOrNull { it.name == startPage }
+            pages.firstOrNull { it.name == startPage }
                 ?: visibleSections.firstOrNull { it.category != SettingsCategory.SEARCH }?.category ?: SettingsCategory.APPEARANCE
         )
     }
@@ -308,23 +338,7 @@ fun SettingsScreen(
         visibleSections.associate { it.category to FocusRequester() }
     }
     val contentFocusRequesters = remember {
-        mapOf(
-            SettingsCategory.SEARCH to FocusRequester(),
-            SettingsCategory.APPEARANCE to FocusRequester(),
-            SettingsCategory.EXPERIENCE to FocusRequester(),
-            SettingsCategory.PROFILES to FocusRequester(),
-            SettingsCategory.LAYOUT to FocusRequester(),
-            SettingsCategory.CONTENT_DISCOVERY to FocusRequester(),
-            SettingsCategory.INTEGRATION to FocusRequester(),
-            SettingsCategory.PLAYBACK to FocusRequester(),
-            SettingsCategory.SCOUT to FocusRequester(),
-            SettingsCategory.TRACKING to FocusRequester(),
-            SettingsCategory.ADVANCED to FocusRequester(),
-            SettingsCategory.BACKUP to FocusRequester(),
-            SettingsCategory.REPORT to FocusRequester(),
-            SettingsCategory.ABOUT to FocusRequester(),
-            SettingsCategory.ACCOUNT to FocusRequester()
-        )
+        SettingsCategory.entries.associateWith { FocusRequester() }
     }
     val railContainerFocusRequester = remember { FocusRequester() }
     val integrationHubFocusRequester = remember { FocusRequester() }
@@ -333,17 +347,31 @@ fun SettingsScreen(
     val integrationTmdbFocusRequester = remember { FocusRequester() }
     val integrationMdbListFocusRequester = remember { FocusRequester() }
     val integrationAnimeSkipFocusRequester = remember { FocusRequester() }
-    var integrationSection by remember { mutableStateOf(IntegrationSettingsSection.Hub) }
+    var integrationSection by rememberSaveable { mutableStateOf(IntegrationSettingsSection.Hub) }
     var qualityRulesTrip by remember { mutableStateOf(QualityRulesTrip.None) }
     // The same trip opens Stream choice's Formats page instead of Advanced rules when this is set.
     var formatsPage by remember { mutableStateOf(false) }
     var integrationHubReturnSection by remember { mutableStateOf(IntegrationSettingsSection.Hub) }
+    fun entryOf(category: SettingsCategory) = category.menuEntry(integrationSection, isEssentialMode)
+    // The page last opened from a row, so its entry's page can put the highlight back on that row.
+    var openedPage by remember { mutableStateOf<OpenedPage?>(null) }
+    var leftBy by rememberSaveable { mutableStateOf<LeavingRow?>(null) }
     var pendingContentFocusCategory by remember { mutableStateOf<SettingsCategory?>(null) }
     var pendingContentFocusRequestId by remember { mutableLongStateOf(0L) }
     // A page opened from inside the pane replaces the row that had focus, and the rail then takes focus
     // on its own. Until the user presses a key, that is not a move to the rail.
     var paneHandover by remember { mutableStateOf(false) }
     var paneCategory by remember { mutableStateOf(selectedCategory) }
+    // The page being built out of sight, and the turn of the one that is shown.
+    var nextPane by remember { mutableStateOf<Pair<SettingsCategory, SettingsPageTurn>?>(null) }
+    var paneTurn by remember { mutableStateOf<SettingsPageTurn?>(null) }
+    val showPane: (SettingsCategory) -> Unit = { category ->
+        val ready = nextPane?.takeIf { it.first == category }?.second
+        if (paneCategory != category) paneTurn = ready
+        paneTurn?.finish()
+        nextPane = null
+        paneCategory = category
+    }
     var keyDownCount by remember { mutableIntStateOf(0) }
     var handoverKeyCount by remember { mutableIntStateOf(-1) }
     // Saveable so it survives a trip out to one of the screens a category opens. The pane bounces
@@ -367,7 +395,7 @@ fun SettingsScreen(
         // and on essential mode, so the one that was left can be gone by the time it is returned
         // to. Restoring to it would spend the whole retry window on an item that is not there.
         ?.takeIf { category -> visibleSections.any { it.category == category } }
-        ?: selectedCategory
+        ?: entryOf(selectedCategory)
     val railListState = rememberLazyListState()
     val railScope = rememberCoroutineScope()
 
@@ -468,7 +496,7 @@ fun SettingsScreen(
     val focusManager = LocalFocusManager.current
 
     LaunchedEffect(visibleSections) {
-        if (visibleSections.none { it.category == selectedCategory }) {
+        if (selectedCategory !in pages && selectedCategory != SettingsCategory.EXPERIENCE) {
             selectedCategory = visibleSections.firstOrNull { it.category != SettingsCategory.SEARCH }?.category
                 ?: SettingsCategory.APPEARANCE
         }
@@ -498,7 +526,7 @@ fun SettingsScreen(
         val category = pendingContentFocusCategory ?: return@LaunchedEffect
         // A search result: the row takes focus itself once its page has built it. Only a row that never
         // came falls through to the page's usual first row.
-        if (settingsJump.target?.entry?.category == category) {
+        if (settingsJump.target?.entry?.page(isEssentialMode) == category) {
             snapshotFlow { settingsJump.target }.first { it == null }
             if (settingsJump.landedTitle != null) {
                 pendingContentFocusCategory = null
@@ -521,7 +549,7 @@ fun SettingsScreen(
         var requested = false
         // A page opened from inside the pane is built on arrival, which a busy box does not finish
         // inside the usual window; moving by direction from nothing then lands on the rail.
-        val window = if (paneHandover) PANE_HANDOVER_FOCUS_WINDOW_MS else SETTINGS_DETAIL_FOCUS_RETRY_WINDOW_MS
+        val window = if (paneHandover || leftBy != null) PANE_HANDOVER_FOCUS_WINDOW_MS else SETTINGS_DETAIL_FOCUS_RETRY_WINDOW_MS
         val deadline = System.nanoTime() + window * 1_000_000L
         while (!requested && System.nanoTime() < deadline) {
             val requester = if (category == SettingsCategory.INTEGRATION) {
@@ -572,9 +600,9 @@ fun SettingsScreen(
     // away with the Playback options, so focus is carried over the same way a rail click does.
     val moveQualityRulesTrip: (QualityRulesTrip) -> Unit = { trip ->
         qualityRulesTrip = trip
-        railFocusCategoryName = SettingsCategory.PLAYBACK.name
-        selectedCategory = SettingsCategory.PLAYBACK
-        handFocusToPane(SettingsCategory.PLAYBACK)
+        railFocusCategoryName = entryOf(rulesHome).name
+        selectedCategory = rulesHome
+        handFocusToPane(rulesHome)
     }
     val openQualityRules: () -> Unit = {
         formatsPage = false
@@ -596,9 +624,33 @@ fun SettingsScreen(
     val openAtmosphere: () -> Unit = { moveAtmosphereTrip(AtmosphereTrip.Out) }
     val closeAtmosphere: () -> Unit = { moveAtmosphereTrip(AtmosphereTrip.Back) }
 
+    val openPage: (OpenedPage) -> Unit = { page ->
+        openedPage = page
+        leftBy = null
+        if (page.section != null) {
+            integrationHubReturnSection = page.section
+            integrationSection = page.section
+        }
+        qualityRulesTrip = QualityRulesTrip.None
+        railFocusCategoryName = page.category.menuEntry(page.section, isEssentialMode).name
+        selectedCategory = page.category
+        handFocusToPane(page.category)
+    }
+    val closePage: () -> Unit = {
+        val entry = entryOf(selectedCategory)
+        openedPage = OpenedPage(selectedCategory, integrationSection.takeIf { selectedCategory == SettingsCategory.INTEGRATION })
+        qualityRulesTrip = QualityRulesTrip.None
+        railFocusCategoryName = entry.name
+        selectedCategory = entry
+        handFocusToPane(entry)
+    }
     val onIntegrationSectionBack: () -> Unit = {
-        integrationSection = IntegrationSettingsSection.Hub
-        handFocusToPane(SettingsCategory.INTEGRATION)
+        if (isEssentialMode) {
+            integrationSection = IntegrationSettingsSection.Hub
+            handFocusToPane(SettingsCategory.INTEGRATION)
+        } else {
+            closePage()
+        }
     }
     val onSelectIntegrationSection: (IntegrationSettingsSection) -> Unit = { section ->
         if (section != IntegrationSettingsSection.Hub) integrationHubReturnSection = section
@@ -608,8 +660,8 @@ fun SettingsScreen(
     // Into the Quality rules page from the menu, focus goes to its first row rather than the row
     // level with the menu entry.
     val enterQualityRulesFromRail: () -> Boolean = {
-        if (qualityRulesTrip == QualityRulesTrip.Out) {
-            handFocusToPane(SettingsCategory.PLAYBACK)
+        if (qualityRulesTrip == QualityRulesTrip.Out && selectedCategory == rulesHome) {
+            handFocusToPane(rulesHome)
             true
         } else if (atmosphereTrip == AtmosphereTrip.Out && selectedCategory == SettingsCategory.APPEARANCE) {
             handFocusToPane(SettingsCategory.APPEARANCE)
@@ -627,6 +679,7 @@ fun SettingsScreen(
         pendingContentFocusRequestId += 1L
         true
     }
+    val resources = androidx.compose.ui.platform.LocalResources.current
     val openSearchResult: (SettingsSearchEntry, String, Int) -> Unit = { entry, title, key ->
         searchReturnKey = key
         returnToSearch = true
@@ -634,13 +687,16 @@ fun SettingsScreen(
         formatsPage = false
         atmosphereTrip = if (entry.atmosphere) AtmosphereTrip.Out else AtmosphereTrip.None
         if (entry.category == SettingsCategory.INTEGRATION) {
-            integrationSection = entry.integration ?: IntegrationSettingsSection.Hub
-            integrationHubReturnSection = entry.integration ?: IntegrationSettingsSection.Hub
+            integrationSection = entry.pageSection(isEssentialMode) ?: IntegrationSettingsSection.Hub
+            integrationHubReturnSection = entry.pageSection(isEssentialMode) ?: IntegrationSettingsSection.Hub
         }
-        railFocusCategoryName = entry.category.name
-        selectedCategory = entry.category
-        settingsJump.start(entry, title)
-        handFocusToPane(entry.category)
+        val page = entry.page(isEssentialMode)
+        leftBy = null
+        railFocusCategoryName = page.menuEntry(entry.pageSection(isEssentialMode), isEssentialMode).name
+        selectedCategory = page
+        val row = entry.rowTitle(isEssentialMode)
+        settingsJump.start(entry, if (row == entry.title) title else resources.getString(row))
+        handFocusToPane(page)
     }
     BackHandler(enabled = returnToSearch && detailHasFocus) {
         returnToSearch = false
@@ -654,10 +710,18 @@ fun SettingsScreen(
     }
     var jumpUnavailableVisible by remember { mutableStateOf(false) }
     LaunchedEffect(settingsJump.target?.id) {
-        val id = settingsJump.target?.id ?: return@LaunchedEffect
-        delay(SETTINGS_JUMP_TIMEOUT_MS)
-        if (settingsJump.target?.id == id) {
-            settingsJump.giveUp()
+        val target = settingsJump.target ?: return@LaunchedEffect
+        val switch = target.entry.shownBy()
+        if (switch == null) {
+            delay(SETTINGS_JUMP_TIMEOUT_MS)
+        } else {
+            withTimeoutOrNull(SETTINGS_JUMP_TIMEOUT_MS) {
+                snapshotFlow { settingsJump.walkedThrough }.first { it == target.id }
+                delay(SETTINGS_JUMP_LATE_ROW_MS)
+            }
+        }
+        if (settingsJump.target?.id == target.id) {
+            if (switch == null) settingsJump.giveUp() else settingsJump.start(switch, resources.getString(switch.rowTitle(isEssentialMode)))
             jumpUnavailableVisible = true
         }
     }
@@ -682,7 +746,7 @@ fun SettingsScreen(
                 searchQuery = it
                 searchReturnKey = null
             },
-            visibleCategories = visibleCategories,
+            visibleCategories = pages,
             isEssentialMode = isEssentialMode,
             simklConnected = simklConnected,
             customStyle = customStyle,
@@ -698,21 +762,33 @@ fun SettingsScreen(
         com.nuvio.tv.data.repository.ArcBreadcrumbs.note(settingsTrail(selectedCategory, section))
     }
 
+    val lastMove = remember { longArrayOf(0L) }
     LaunchedEffect(selectedCategory, allowDetailAutofocus, pendingContentFocusRequestId) {
-        val wait = settingsPaneSettleMs(
-            shown = paneCategory,
-            target = selectedCategory,
-            movingAlongMenu = !isHorizonStyle && railHadFocus && !allowDetailAutofocus &&
-                pendingContentFocusCategory == null
-        )
-        if (wait > 0) delay(wait)
-        paneCategory = selectedCategory
+        val moved = android.os.SystemClock.uptimeMillis()
+        val sinceLastMove = moved - lastMove[0]
+        lastMove[0] = moved
+        val movingAlongMenu = !isHorizonStyle && railHadFocus && !allowDetailAutofocus && pendingContentFocusCategory == null
+        val wait = settingsPaneSettleMs(shown = paneCategory, target = selectedCategory, movingAlongMenu = movingAlongMenu, sinceLastMove = sinceLastMove)
+        if (wait > 0) {
+            if (nextPane?.first != selectedCategory) nextPane = null
+            delay(wait)
+            val turn = SettingsPageTurn()
+            nextPane = selectedCategory to turn
+            snapshotFlow { turn.showable }.first { it }
+            paneTurn = turn
+            paneCategory = selectedCategory
+            nextPane = null
+        } else if (movingAlongMenu && paneCategory == selectedCategory) {
+            nextPane = null
+        } else {
+            showPane(selectedCategory)
+        }
     }
     // Into the options before they have caught up with the menu: show them now and focus their first row,
     // rather than moving into the options of the category passed on the way.
     val enterPendingPane: () -> Boolean = {
         if (paneCategory != selectedCategory) {
-            paneCategory = selectedCategory
+            showPane(selectedCategory)
             handFocusToPane(selectedCategory)
             true
         } else {
@@ -750,6 +826,8 @@ fun SettingsScreen(
                 top = when {
                     com.nuvio.tv.ui.v2.navigation.LocalV2TopChrome.current -> 16.dp
                     showBuiltInHeader -> NuvioTheme.spacing.xl
+                    // Arc's menu is a column at the side: nothing floats above the page, so it begins where the other pages do.
+                    isV2Settings() -> NuvioTheme.spacing.screen.overscanVertical
                     else -> 68.dp
                 },
                 bottom = NuvioTheme.spacing.xl
@@ -767,9 +845,11 @@ fun SettingsScreen(
                     settingsJump.giveUp()
                     // Sitting on Playback in the menu keeps the Quality rules page, as a sub-page of
                     // Integrations stays while its row is focused; Right goes back into it.
-                    if (section.category != SettingsCategory.PLAYBACK) qualityRulesTrip = QualityRulesTrip.None
+                    if (section.category != rulesHome) qualityRulesTrip = QualityRulesTrip.None
                     if (section.category != SettingsCategory.APPEARANCE) atmosphereTrip = AtmosphereTrip.None
                     railFocusCategoryName = section.category.name
+                    openedPage = null
+                    leftBy = null
                     allowDetailAutofocus = false
                     // A previous click must not pull focus into a pane after the user moves on.
                     if (pendingContentFocusCategory != null) {
@@ -892,7 +972,7 @@ fun SettingsScreen(
                                         title = section.title,
                                         icon = section.icon,
                                         rawIconRes = section.rawIconRes,
-                                        isSelected = selectedCategory == section.category,
+                                        isSelected = entryOf(selectedCategory) == section.category,
                                         focusRequester = railFocusRequesters[section.category],
                                         onClick = { onSectionClick(section) },
                                         onFocused = { onSectionFocused(section) },
@@ -929,7 +1009,7 @@ fun SettingsScreen(
                                 .fillMaxWidth(),
                             transitionSpec = {
                                 val order = visibleSections.map { it.category }
-                                val forward = order.indexOf(targetState) >= order.indexOf(initialState)
+                                val forward = slidesForward(initialState, targetState, order, ::entryOf)
                                 val toStart = forward != isRtl
                                 (slideInHorizontally(
                                     animationSpec = tween(SETTINGS_DETAIL_ANIM_IN_DURATION_MS, easing = FastOutSlowInEasing)
@@ -960,7 +1040,7 @@ fun SettingsScreen(
                                 onCloseQualityRules = closeQualityRules,
                                 formatsPage = formatsPage,
                                 onOpenFormats = openFormats,
-                                onFormatsPageSwap = { handFocusToPane(SettingsCategory.PLAYBACK) },
+                                onFormatsPageSwap = { handFocusToPane(rulesHome) },
                                 atmosphereTrip = atmosphereTrip,
                                 detailHasFocus = detailHasFocus,
                                 onOpenAtmosphere = openAtmosphere,
@@ -984,7 +1064,12 @@ fun SettingsScreen(
                                 onNavigateToSupportersContributors = onNavigateToSupportersContributors,
                                 onNavigateToLicensesAttributions = onNavigateToLicensesAttributions,
                                 returnToSearch = returnToSearch,
-                                searchPane = searchPane
+                                searchPane = searchPane,
+                                onOpenPage = openPage,
+                                onClosePage = closePage,
+                                openedPage = openedPage,
+                                leftBy = leftBy,
+                                onLeave = { leftBy = it }
                             )
                         }
                     }
@@ -996,7 +1081,7 @@ fun SettingsScreen(
             ) {
                 Box(
                     modifier = Modifier
-                        .width(if (com.nuvio.tv.ui.v2.appearance.LocalV2Appearance.current != null) 244.dp else 220.dp)
+                        .width(244.dp)
                         .fillMaxHeight()
                         .then(with(com.nuvio.tv.ui.v2.components.ObsidianGlass) { Modifier.obsidianRail(NuvioTheme.spacing.lg) })
                 ) {
@@ -1076,7 +1161,7 @@ fun SettingsScreen(
                                     title = section.title,
                                     icon = section.icon,
                                     rawIconRes = section.rawIconRes,
-                                    isSelected = selectedCategory == section.category,
+                                    isSelected = entryOf(selectedCategory) == section.category,
                                     focusRequester = railFocusRequesters[section.category],
                                     onClick = { onSectionClick(section) }
                                 )
@@ -1111,48 +1196,62 @@ fun SettingsScreen(
                             }
                         }
                 ) {
-                    SettingsDetailPane(
-                        selectedCategory = paneCategory,
-                        isCurrent = paneCategory == selectedCategory,
-                        isEssentialMode = isEssentialMode,
-                        isAddonManagementReadOnly = isAddonManagementReadOnly,
-                        allowDetailAutofocus = allowDetailAutofocus,
-                        contentFocusRequesters = contentFocusRequesters,
-                        experienceModeViewModel = experienceModeViewModel,
-                        integrationSection = integrationSection,
-                        onSelectIntegrationSection = onSelectIntegrationSection,
-                        onIntegrationSectionBack = onIntegrationSectionBack,
-                        qualityRulesTrip = qualityRulesTrip,
-                        onOpenConnectedServices = openQualityRules,
-                        onCloseQualityRules = closeQualityRules,
-                        formatsPage = formatsPage,
-                        onOpenFormats = openFormats,
-                        onFormatsPageSwap = { handFocusToPane(SettingsCategory.PLAYBACK) },
-                        atmosphereTrip = atmosphereTrip,
-                        detailHasFocus = detailHasFocus,
-                        onOpenAtmosphere = openAtmosphere,
-                        onCloseAtmosphere = closeAtmosphere,
-                        integrationHubReturnSection = integrationHubReturnSection,
-                        integrationHubFocusRequester = integrationHubFocusRequester,
-                        integrationDebridFocusRequester = integrationDebridFocusRequester,
-                        integrationUsenetFocusRequester = integrationUsenetFocusRequester,
-                        integrationTmdbFocusRequester = integrationTmdbFocusRequester,
-                        integrationMdbListFocusRequester = integrationMdbListFocusRequester,
-                        integrationAnimeSkipFocusRequester = integrationAnimeSkipFocusRequester,
-                        onNavigateToManageProfiles = onNavigateToManageProfiles,
-                        onNavigateToAddons = onNavigateToAddons,
-                        onNavigateToPlugins = onNavigateToPlugins,
-                        onNavigateToScoutTaste = onNavigateToScoutTaste,
-                        onNavigateToScoutRoute = onNavigateToScoutRoute,
-                        onNavigateToWatchParty = onNavigateToWatchParty,
-                        onNavigateToCatalogOrder = onNavigateToCatalogOrder,
-                        onNavigateToCollections = onNavigateToCollections,
-                        onNavigateToAuthQrSignIn = onNavigateToAuthQrSignIn,
-                        onNavigateToSupportersContributors = onNavigateToSupportersContributors,
-                        onNavigateToLicensesAttributions = onNavigateToLicensesAttributions,
-                        returnToSearch = returnToSearch,
-                        searchPane = searchPane
-                    )
+                    listOfNotNull(paneCategory to paneTurn, nextPane).forEach { (category, turn) ->
+                        key(category) {
+                            if (turn != null) LaunchedEffect(turn) { turn.run() }
+                            CompositionLocalProvider(LocalSettingsPageTurn provides turn) {
+                                Box(Modifier.fillMaxSize().then(if (category == paneCategory) Modifier else Modifier.outOfSight())) {
+                                    SettingsDetailPane(
+                                        selectedCategory = category,
+                                        isCurrent = category == selectedCategory,
+                                        isEssentialMode = isEssentialMode,
+                                        isAddonManagementReadOnly = isAddonManagementReadOnly,
+                                        allowDetailAutofocus = allowDetailAutofocus,
+                                        contentFocusRequesters = contentFocusRequesters,
+                                        experienceModeViewModel = experienceModeViewModel,
+                                        integrationSection = integrationSection,
+                                        onSelectIntegrationSection = onSelectIntegrationSection,
+                                        onIntegrationSectionBack = onIntegrationSectionBack,
+                                        qualityRulesTrip = qualityRulesTrip,
+                                        onOpenConnectedServices = openQualityRules,
+                                        onCloseQualityRules = closeQualityRules,
+                                        formatsPage = formatsPage,
+                                        onOpenFormats = openFormats,
+                                        onFormatsPageSwap = { handFocusToPane(rulesHome) },
+                                        atmosphereTrip = atmosphereTrip,
+                                        detailHasFocus = detailHasFocus,
+                                        onOpenAtmosphere = openAtmosphere,
+                                        onCloseAtmosphere = closeAtmosphere,
+                                        integrationHubReturnSection = integrationHubReturnSection,
+                                        integrationHubFocusRequester = integrationHubFocusRequester,
+                                        integrationDebridFocusRequester = integrationDebridFocusRequester,
+                                        integrationUsenetFocusRequester = integrationUsenetFocusRequester,
+                                        integrationTmdbFocusRequester = integrationTmdbFocusRequester,
+                                        integrationMdbListFocusRequester = integrationMdbListFocusRequester,
+                                        integrationAnimeSkipFocusRequester = integrationAnimeSkipFocusRequester,
+                                        onNavigateToManageProfiles = onNavigateToManageProfiles,
+                                        onNavigateToAddons = onNavigateToAddons,
+                                        onNavigateToPlugins = onNavigateToPlugins,
+                                        onNavigateToScoutTaste = onNavigateToScoutTaste,
+                                        onNavigateToScoutRoute = onNavigateToScoutRoute,
+                                        onNavigateToWatchParty = onNavigateToWatchParty,
+                                        onNavigateToCatalogOrder = onNavigateToCatalogOrder,
+                                        onNavigateToCollections = onNavigateToCollections,
+                                        onNavigateToAuthQrSignIn = onNavigateToAuthQrSignIn,
+                                        onNavigateToSupportersContributors = onNavigateToSupportersContributors,
+                                        onNavigateToLicensesAttributions = onNavigateToLicensesAttributions,
+                                        returnToSearch = returnToSearch,
+                                        searchPane = searchPane,
+                                        onOpenPage = openPage,
+                                        onClosePage = closePage,
+                                        openedPage = openedPage,
+                                        leftBy = leftBy,
+                                        onLeave = { leftBy = it }
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
             }
             }
@@ -1161,6 +1260,7 @@ fun SettingsScreen(
             NuvioNoticePill(
                 text = stringResource(R.string.settings_search_unavailable),
                 maxLines = 2,
+                solid = true,
                 modifier = Modifier
                     .align(Alignment.TopCenter)
                     .padding(
@@ -1216,9 +1316,59 @@ private fun SettingsDetailPane(
     onNavigateToSupportersContributors: () -> Unit,
     onNavigateToLicensesAttributions: () -> Unit,
     returnToSearch: Boolean,
-    searchPane: @Composable (FocusRequester?) -> Unit
+    searchPane: @Composable (FocusRequester?) -> Unit,
+    onOpenPage: (OpenedPage) -> Unit = {},
+    onClosePage: () -> Unit = {},
+    openedPage: OpenedPage? = null,
+    leftBy: LeavingRow? = null,
+    onLeave: (LeavingRow?) -> Unit = {}
 ) {
+    val section = integrationSection.takeIf { selectedCategory == SettingsCategory.INTEGRATION }
+    val entry = selectedCategory.menuEntry(section, isEssentialMode)
+    val returnTo = openedPage?.takeIf { it.category.menuEntry(it.section, isEssentialMode) == selectedCategory }
+    // Composed before the page, so a page's own Back comes first.
+    BackHandler(enabled = entry != selectedCategory && isCurrent && !returnToSearch && detailHasFocus) { onClosePage() }
+    val paneFocus = contentFocusRequesters[selectedCategory].takeIf { allowDetailAutofocus }
+    @Composable
+    fun link(category: SettingsCategory, title: Int, subtitle: Int, icon: ImageVector, section: IntegrationSettingsSection? = null, name: String? = null) =
+        OpenedPage(category, section).let { page -> SettingsLink(name ?: stringResource(title), stringResource(subtitle), icon, page) { onOpenPage(page) } }
+
     when (selectedCategory) {
+        SettingsCategory.SOUND -> PlaybackSettingsContent(
+            initialFocusRequester = paneFocus, only = SOUND_PAGE,
+            title = stringResource(R.string.settings_menu_sound), subtitle = stringResource(R.string.settings_menu_sound_sub)
+        )
+        SettingsCategory.SUBTITLES -> PlaybackSettingsContent(
+            initialFocusRequester = paneFocus, only = SUBTITLES_PAGE,
+            title = stringResource(R.string.settings_menu_subtitles), subtitle = stringResource(R.string.settings_menu_subtitles_sub)
+        )
+        SettingsCategory.PICTURE -> PlaybackSettingsContent(
+            initialFocusRequester = paneFocus, only = PICTURE_PAGE,
+            title = stringResource(R.string.settings_menu_picture), subtitle = stringResource(R.string.settings_menu_picture_sub)
+        )
+        SettingsCategory.TORRENTS -> PlaybackSettingsContent(
+            initialFocusRequester = paneFocus, only = TORRENTS_PAGE,
+            title = stringResource(R.string.settings_p2p_title), subtitle = stringResource(R.string.settings_p2p_subtitle)
+        )
+        SettingsCategory.SOURCE_CARDS -> LayoutSettingsContent(
+            initialFocusRequester = paneFocus, only = SOURCE_CARDS_PAGE,
+            title = stringResource(R.string.settings_source_cards), subtitle = stringResource(R.string.layout_section_streams_desc)
+        )
+        SettingsCategory.HELP -> SettingsLinksPage(
+            title = stringResource(R.string.settings_menu_help),
+            subtitle = stringResource(R.string.settings_menu_help_sub),
+            groups = listOf(
+                stringResource(R.string.settings_group_wrong) to listOfNotNull(
+                    if (IssueReports.available) link(SettingsCategory.REPORT, R.string.report_panel_title, R.string.report_row_playback_hint, Icons.Default.BugReport) else null,
+                    link(SettingsCategory.ADVANCED, R.string.settings_advanced, R.string.settings_check_box_sub, Icons.Default.Build)
+                ),
+                stringResource(R.string.about_title) to listOf(link(SettingsCategory.ABOUT, R.string.about_title, R.string.about_subtitle, Icons.Default.Info))
+            ),
+            initialFocusRequester = paneFocus,
+            returnTo = returnTo,
+            note = stringResource(R.string.settings_moved_title) + ". " + stringResource(R.string.settings_moved_body)
+        )
+        SettingsCategory.MY_ACCOUNT -> AccountSettingsInline(onNavigateToAuthQrSignIn = onNavigateToAuthQrSignIn, initialFocusRequester = paneFocus)
         SettingsCategory.SEARCH -> searchPane(
             if (allowDetailAutofocus) contentFocusRequesters[SettingsCategory.SEARCH] else null
         )
@@ -1256,30 +1406,50 @@ private fun SettingsDetailPane(
                 },
                 onNavigateToSignIn = onNavigateToAuthQrSignIn,
                 onOpenAtmosphere = onOpenAtmosphere,
-                returnToAtmosphere = atmosphereTrip == AtmosphereTrip.Back
+                returnToAtmosphere = atmosphereTrip == AtmosphereTrip.Back,
+                title = stringResource(if (isEssentialMode) R.string.appearance_title else R.string.settings_menu_look),
+                subtitle = stringResource(if (isEssentialMode) R.string.appearance_subtitle else R.string.settings_menu_look_sub)
             )
         }
-        SettingsCategory.LAYOUT -> LayoutSettingsContent(
-            initialFocusRequester = if (allowDetailAutofocus) {
-                contentFocusRequesters[SettingsCategory.LAYOUT]
-            } else {
-                null
-            },
-            essentialMode = isEssentialMode
-        )
-        SettingsCategory.PLAYBACK -> if (isEssentialMode) {
+        SettingsCategory.LAYOUT -> if (isEssentialMode) {
+            LayoutSettingsContent(initialFocusRequester = paneFocus, essentialMode = true)
+        } else {
+            val order = SettingsLink(stringResource(R.string.addon_reorder_title), stringResource(R.string.addon_reorder_subtitle), Icons.Default.Reorder) { onLeave(null); onNavigateToCatalogOrder() }
+            val folders = SettingsLink(stringResource(R.string.collections_card_title), stringResource(R.string.collections_card_subtitle), Icons.Default.FolderOpen) { onLeave(LeavingRow.COLLECTIONS); onNavigateToCollections() }
+            val rows = listOfNotNull(order.takeIf { !isAddonManagementReadOnly }, folders)
+            LayoutSettingsContent(
+                initialFocusRequester = paneFocus,
+                only = HOME_PAGE,
+                title = stringResource(R.string.settings_menu_home),
+                subtitle = stringResource(R.string.settings_menu_home_sub),
+                before = { focus -> SettingsLinkRows(rows, focus, if (leftBy == LeavingRow.COLLECTIONS) folders else rows.first()) }
+            )
+        }
+        SettingsCategory.PLAYBACK, SettingsCategory.SOURCE_CHOICE -> if (isEssentialMode) {
             EssentialPlaybackSettingsContent(
                 initialFocusRequester = if (allowDetailAutofocus) {
-                    contentFocusRequesters[SettingsCategory.PLAYBACK]
+                    contentFocusRequesters[selectedCategory]
                 } else {
                     null
                 }
+            )
+        } else if (selectedCategory == SettingsCategory.PLAYBACK) {
+            val animeSkip = link(SettingsCategory.INTEGRATION, 0, R.string.animeskip_enable_subtitle, Icons.Default.FastForward, IntegrationSettingsSection.AnimeSkip, "Anime-Skip")
+            val party = SettingsLink(stringResource(R.string.party_title), stringResource(R.string.party_settings_row_subtitle), Icons.Default.Groups) { onLeave(LeavingRow.WATCH_PARTY); onNavigateToWatchParty() }
+            val back = if (leftBy == LeavingRow.WATCH_PARTY) party else animeSkip.takeIf { returnTo?.section == IntegrationSettingsSection.AnimeSkip }
+            PlaybackSettingsContent(
+                initialFocusRequester = paneFocus.takeIf { back == null },
+                only = PLAYBACK_PAGE,
+                subtitle = stringResource(R.string.settings_menu_playback_sub),
+                after = { SettingsLinkRows(listOf(animeSkip, party), paneFocus.takeIf { back != null }, back) },
+                startAtEnd = back != null,
+                returnFocusRequester = paneFocus.takeIf { back != null }
             )
         } else if (qualityRulesTrip == QualityRulesTrip.Out && formatsPage) {
             BackHandler(enabled = isCurrent && !returnToSearch && detailHasFocus) { onCloseQualityRules() }
             com.nuvio.tv.ui.screens.settings.streamchoice.StreamFormatsPage(
                 initialFocusRequester = if (allowDetailAutofocus) {
-                    contentFocusRequesters[SettingsCategory.PLAYBACK]
+                    contentFocusRequesters[selectedCategory]
                 } else {
                     null
                 },
@@ -1289,7 +1459,7 @@ private fun SettingsDetailPane(
             BackHandler(enabled = isCurrent && !returnToSearch && detailHasFocus) { onCloseQualityRules() }
             DebridSettingsContent(
                 initialFocusRequester = if (allowDetailAutofocus) {
-                    contentFocusRequesters[SettingsCategory.PLAYBACK]
+                    contentFocusRequesters[selectedCategory]
                 } else {
                     null
                 },
@@ -1306,8 +1476,11 @@ private fun SettingsDetailPane(
                 PlaybackSettingsContent(
                     onOpenConnectedServices = onOpenConnectedServices,
                     returnToQualityRules = qualityRulesTrip == QualityRulesTrip.Back,
+                    only = SOURCE_CHOICE_PAGE,
+                    title = stringResource(R.string.stream_choice_title),
+                    subtitle = stringResource(R.string.stream_choice_subtitle),
                     initialFocusRequester = if (allowDetailAutofocus) {
-                        contentFocusRequesters[SettingsCategory.PLAYBACK]
+                        contentFocusRequesters[selectedCategory]
                     } else {
                         null
                     }
@@ -1391,15 +1564,41 @@ private fun SettingsDetailPane(
             onNavigateToCatalogOrder = onNavigateToCatalogOrder,
             onNavigateToCollections = onNavigateToCollections,
             showPlugins = AppFeaturePolicy.pluginsEnabled && !isEssentialMode,
-            showCatalogOrder = !isAddonManagementReadOnly && !isEssentialMode,
-            showCollections = !isEssentialMode,
+            showCatalogOrder = false,
+            showCollections = false,
+            sources = if (isEssentialMode) null else SourcesLinks(
+                where = listOfNotNull(
+                    link(SettingsCategory.INTEGRATION, R.string.debrid_title, R.string.debrid_subtitle, Icons.Default.Link, IntegrationSettingsSection.Debrid),
+                    if (com.nuvio.tv.core.usenet.BuiltInUsenet.available) {
+                        link(SettingsCategory.INTEGRATION, R.string.usenet_title, R.string.usenet_builtin_description, Icons.Default.Dns, IntegrationSettingsSection.Usenet)
+                    } else null,
+                    link(SettingsCategory.TORRENTS, R.string.settings_p2p_title, R.string.settings_p2p_subtitle, Icons.Default.Hub)
+                ),
+                picks = listOf(
+                    link(SettingsCategory.SOURCE_CHOICE, R.string.stream_choice_title, R.string.stream_choice_subtitle, Icons.AutoMirrored.Filled.PlaylistPlay),
+                    link(SettingsCategory.SOURCE_CARDS, R.string.settings_source_cards, R.string.layout_section_streams_desc, Icons.AutoMirrored.Filled.ViewList)
+                ),
+                returnTo = returnTo
+            ),
             initialFocusRequester = if (allowDetailAutofocus) {
                 contentFocusRequesters[SettingsCategory.CONTENT_DISCOVERY]
             } else {
                 null
             }
         )
-        SettingsCategory.ACCOUNT -> AccountSettingsInline(
+        SettingsCategory.ACCOUNT -> if (!isEssentialMode) SettingsLinksPage(
+            title = stringResource(R.string.settings_menu_account),
+            subtitle = stringResource(R.string.settings_menu_account_sub),
+            groups = listOf(
+                null to listOf(
+                    link(SettingsCategory.MY_ACCOUNT, R.string.settings_account, R.string.settings_account_section_subtitle, Icons.Default.Person),
+                    link(SettingsCategory.PROFILES, R.string.settings_profiles, R.string.profile_subtitle, Icons.Default.People),
+                    link(SettingsCategory.BACKUP, R.string.backup_title, R.string.backup_subtitle, Icons.Default.SettingsBackupRestore)
+                )
+            ),
+            initialFocusRequester = paneFocus,
+            returnTo = returnTo
+        ) else AccountSettingsInline(
             onNavigateToAuthQrSignIn = onNavigateToAuthQrSignIn,
             initialFocusRequester = if (allowDetailAutofocus) {
                 contentFocusRequesters[SettingsCategory.ACCOUNT]
@@ -1408,13 +1607,18 @@ private fun SettingsDetailPane(
             }
         )
         SettingsCategory.DEBUG -> DebugSettingsContent()
-        SettingsCategory.TRACKING -> TrackingSettingsContent(
-            initialFocusRequester = if (allowDetailAutofocus) {
-                contentFocusRequesters[SettingsCategory.TRACKING]
-            } else {
-                null
-            }
-        )
+        SettingsCategory.TRACKING -> if (isEssentialMode) {
+            TrackingSettingsContent(initialFocusRequester = paneFocus)
+        } else {
+            val scores = link(SettingsCategory.INTEGRATION, R.string.mdblist_title, R.string.mdblist_subtitle, Icons.Default.Star, IntegrationSettingsSection.MdbList)
+            val details = link(SettingsCategory.INTEGRATION, 0, R.string.tmdb_subtitle, Icons.Default.Description, IntegrationSettingsSection.Tmdb, "TMDB")
+            val back = listOf(scores, details).firstOrNull { it.opens == returnTo }
+            TrackingSettingsContent(
+                initialFocusRequester = paneFocus.takeIf { back == null },
+                after = { SettingsLinkRows(listOf(scores, details), paneFocus.takeIf { back != null }, back) },
+                startAtAfter = back != null
+            )
+        }
     }
 }
 

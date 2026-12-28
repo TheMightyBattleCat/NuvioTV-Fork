@@ -2,10 +2,13 @@
 
 package com.nuvio.tv.ui.screens.settings
 
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -33,7 +36,9 @@ import com.nuvio.tv.core.network.ProxyInputProblem
 import com.nuvio.tv.core.network.ProxyKind
 import com.nuvio.tv.core.network.ProxyProblem
 import com.nuvio.tv.core.network.ProxySettings
+import com.nuvio.tv.core.network.canSaveProxy
 import com.nuvio.tv.core.network.proxyInputProblem
+import com.nuvio.tv.core.network.removesProxy
 import com.nuvio.tv.ui.components.NuvioDialog
 import com.nuvio.tv.ui.screens.account.InputField
 import com.nuvio.tv.ui.theme.NuvioTheme
@@ -114,6 +119,12 @@ private fun ProxyServerDialog(current: ProxySettings, onDismiss: () -> Unit) {
 
     val save = save@{
         if (checking) return@save
+        if (removesProxy(host, current)) {
+            ArcProxy.remove()
+            password = ""
+            onDismiss()
+            return@save
+        }
         when (proxyInputProblem(host, port)) {
             ProxyInputProblem.HOST -> { problem = R.string.proxy_invalid_host; return@save }
             ProxyInputProblem.PORT -> { problem = R.string.proxy_invalid_port; return@save }
@@ -151,78 +162,84 @@ private fun ProxyServerDialog(current: ProxySettings, onDismiss: () -> Unit) {
         subtitle = stringResource(R.string.proxy_dialog_subtitle),
         width = 680.dp
     ) {
-        SettingsActionRow(
-            title = stringResource(R.string.proxy_type),
-            subtitle = null,
-            value = kind.label,
-            onClick = {
-                kind = if (kind == ProxyKind.HTTP) ProxyKind.SOCKS5 else ProxyKind.HTTP
-                problem = null
+        Column(
+            modifier = Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()).padding(bottom = NuvioTheme.spacing.xs),
+            verticalArrangement = Arrangement.spacedBy(NuvioTheme.spacing.lg)
+        ) {
+            SettingsActionRow(
+                title = stringResource(R.string.proxy_type),
+                subtitle = null,
+                value = kind.label,
+                onClick = {
+                    kind = if (kind == ProxyKind.HTTP) ProxyKind.SOCKS5 else ProxyKind.HTTP
+                    problem = null
+                }
+            )
+            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(NuvioTheme.spacing.md)
+                ) {
+                    ProxyField(label = stringResource(R.string.proxy_address), modifier = Modifier.weight(1f)) {
+                        InputField(
+                            value = host,
+                            onValueChange = { host = it; problem = null },
+                            placeholder = stringResource(R.string.proxy_address_hint),
+                            keyboardType = KeyboardType.Uri,
+                            imeAction = ImeAction.Next,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                    ProxyField(label = stringResource(R.string.proxy_port), modifier = Modifier.width(150.dp)) {
+                        InputField(
+                            value = port,
+                            onValueChange = { value -> port = value.filter(Char::isDigit).take(5); problem = null },
+                            placeholder = if (kind == ProxyKind.SOCKS5) "1080" else "8080",
+                            keyboardType = KeyboardType.Number,
+                            imeAction = ImeAction.Next,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                }
             }
-        )
-        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(NuvioTheme.spacing.md)
             ) {
-                ProxyField(label = stringResource(R.string.proxy_address), modifier = Modifier.weight(1f)) {
+                ProxyField(label = stringResource(R.string.proxy_username), modifier = Modifier.weight(1f)) {
                     InputField(
-                        value = host,
-                        onValueChange = { host = it; problem = null },
-                        placeholder = stringResource(R.string.proxy_address_hint),
-                        keyboardType = KeyboardType.Uri,
+                        value = username,
+                        onValueChange = { username = it; problem = null },
+                        placeholder = stringResource(R.string.proxy_username),
                         imeAction = ImeAction.Next,
                         modifier = Modifier.fillMaxWidth()
                     )
                 }
-                ProxyField(label = stringResource(R.string.proxy_port), modifier = Modifier.width(150.dp)) {
+                ProxyField(label = stringResource(R.string.proxy_password_optional), modifier = Modifier.weight(1f)) {
                     InputField(
-                        value = port,
-                        onValueChange = { value -> port = value.filter(Char::isDigit).take(5); problem = null },
-                        placeholder = if (kind == ProxyKind.SOCKS5) "1080" else "8080",
-                        keyboardType = KeyboardType.Number,
-                        imeAction = ImeAction.Next,
+                        value = password,
+                        onValueChange = { password = it; problem = null },
+                        placeholder = if (current.hasUsername && username.trim() == current.username) {
+                            stringResource(R.string.proxy_password_saved)
+                        } else {
+                            stringResource(R.string.proxy_password_optional)
+                        },
+                        keyboardType = KeyboardType.Password,
+                        isPassword = true,
+                        imeAction = ImeAction.Done,
+                        // Only the button takes the proxy away: whoever empties the address to type another one may press Done here first.
+                        onImeAction = { if (removesProxy(host, current)) problem = R.string.proxy_invalid_host else save() },
                         modifier = Modifier.fillMaxWidth()
                     )
                 }
             }
-        }
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(NuvioTheme.spacing.md)
-        ) {
-            ProxyField(label = stringResource(R.string.proxy_username), modifier = Modifier.weight(1f)) {
-                InputField(
-                    value = username,
-                    onValueChange = { username = it; problem = null },
-                    placeholder = stringResource(R.string.proxy_username),
-                    imeAction = ImeAction.Next,
-                    modifier = Modifier.fillMaxWidth()
+            problem?.let { res ->
+                Text(
+                    text = stringResource(res),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = NuvioTheme.colors.Error
                 )
             }
-            ProxyField(label = stringResource(R.string.proxy_password_optional), modifier = Modifier.weight(1f)) {
-                InputField(
-                    value = password,
-                    onValueChange = { password = it; problem = null },
-                    placeholder = if (current.hasUsername && username.trim() == current.username) {
-                        stringResource(R.string.proxy_password_saved)
-                    } else {
-                        stringResource(R.string.proxy_password_optional)
-                    },
-                    keyboardType = KeyboardType.Password,
-                    isPassword = true,
-                    imeAction = ImeAction.Done,
-                    onImeAction = { save() },
-                    modifier = Modifier.fillMaxWidth()
-                )
-            }
-        }
-        problem?.let { res ->
-            Text(
-                text = stringResource(res),
-                style = MaterialTheme.typography.bodySmall,
-                color = NuvioTheme.colors.Error
-            )
         }
         SettingsDialogActionRow {
             SettingsDialogActionButton(
@@ -236,7 +253,7 @@ private fun ProxyServerDialog(current: ProxySettings, onDismiss: () -> Unit) {
                 ),
                 onClick = { save() },
                 primary = true,
-                enabled = !checking && host.isNotBlank() && port.isNotBlank()
+                enabled = !checking && canSaveProxy(host, port, current)
             )
         }
     }

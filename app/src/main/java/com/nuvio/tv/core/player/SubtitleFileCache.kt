@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.Uri
 import android.util.Log
 import com.nuvio.tv.core.logging.redactedUrlForLog
+import com.nuvio.tv.core.network.withStreamTrust
 import androidx.core.content.FileProvider
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
@@ -28,10 +29,11 @@ import javax.inject.Singleton
 @Singleton
 class SubtitleFileCache @Inject constructor(
     @ApplicationContext private val context: Context,
-    // Callers pass addon-provided subtitle URLs, so use the permissive addon client.
-    // Keep it that way: anything routed through here inherits permissive TLS.
-    @param:Named("addonPermissive") private val okHttpClient: OkHttpClient
+    @Named("addonPermissive") addonClient: OkHttpClient
 ) {
+    /** The add-ons' own client, but with the check their films get. */
+    private val okHttpClient: OkHttpClient by lazy { addonClient.newBuilder().withStreamTrust().build() }
+
     private val cacheDir: File
         get() = File(context.cacheDir, SUBTITLE_CACHE_DIR).also { it.mkdirs() }
 
@@ -58,9 +60,9 @@ class SubtitleFileCache @Inject constructor(
                     if (com.nuvio.tv.core.usenet.UsenetSidecar.isSubtitleUrl(input.url)) return@async input
                     slots.withPermit {
                         try {
-                            val localUri = downloadToCache(input, index, episode)
-                            if (localUri != null) {
-                                input.copy(url = localUri.toString())
+                            val file = downloadToCache(input, index, episode)
+                            if (file != null) {
+                                input.copy(url = contentUriFor(file).toString(), sharedPath = file.path)
                             } else {
                                 Log.w(TAG, "Failed to download subtitle: ${input.name}")
                                 null
@@ -76,17 +78,29 @@ class SubtitleFileCache @Inject constructor(
             }.awaitAll().filterNotNull()
         }
 
-        return cached.ifEmpty { null }
+        if (cached.isEmpty()) return null
+        // Players that take a single subtitle get the first one, so only that one needs a shared copy.
+        val firstPath = cached.first().sharedPath?.let { path ->
+            withContext(Dispatchers.IO) { sharedDir()?.let { shareSubtitleFile(File(path), it) } }
+        }
+        return cached.mapIndexed { index, input -> input.copy(sharedPath = firstPath.takeIf { index == 0 }) }
     }
 
+    private fun contentUriFor(file: File): Uri =
+        FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+
+    @Suppress("DEPRECATION")
+    private fun sharedDir(): File? =
+        context.externalMediaDirs.firstOrNull { it != null }?.let { File(it, SUBTITLE_CACHE_DIR) }
+
     /**
-     * Downloads a single subtitle file and returns a content:// URI.
+     * Downloads a single subtitle file into the cache.
      */
     private suspend fun downloadToCache(
         input: SubtitleInput,
         index: Int,
         episode: SubtitleEpisode?,
-    ): Uri? = withContext(Dispatchers.IO) {
+    ): File? = withContext(Dispatchers.IO) {
         val filename = subtitleCacheFileName(index, input.lang, input.name, guessExtension(input.url))
         val file = File(cacheDir, filename)
 
@@ -112,12 +126,7 @@ class SubtitleFileCache @Inject constructor(
                 file.writeText(sanitizedText, Charsets.UTF_8)
             }
 
-            // Return content:// URI via FileProvider
-            FileProvider.getUriForFile(
-                context,
-                "${context.packageName}.fileprovider",
-                file
-            )
+            file
         } catch (e: Exception) {
             Log.w(TAG, "Failed to download subtitle file: ${input.url.redactedUrlForLog()}", e)
             file.delete()
@@ -131,6 +140,7 @@ class SubtitleFileCache @Inject constructor(
     fun clearCache() {
         try {
             cacheDir.listFiles()?.forEach { it.delete() }
+            sharedDir()?.listFiles()?.forEach { it.delete() }
         } catch (e: Exception) {
             Log.w(TAG, "Failed to clear subtitle cache", e)
         }
@@ -160,6 +170,17 @@ class SubtitleFileCache @Inject constructor(
 internal fun subtitleCacheFileName(index: Int, lang: String, name: String, extension: String): String {
     val base = "${index}_${lang}_$name".replace(Regex("[^a-zA-Z0-9._\\-]"), "_").take(100)
     return "$base.$extension"
+}
+
+/** Copies [source] into [dir] and returns its path, or null when the shared storage can't be written. */
+internal fun shareSubtitleFile(source: File, dir: File): String? = try {
+    dir.mkdirs()
+    val target = File(dir, source.name)
+    source.copyTo(target, overwrite = true)
+    target.absolutePath
+} catch (e: Exception) {
+    Log.w("SubtitleFileCache", "Could not copy the subtitle for the external player", e)
+    null
 }
 
 internal const val MPV_SUBTITLE_MAX_AGE_MS = 24 * 60 * 60 * 1000L

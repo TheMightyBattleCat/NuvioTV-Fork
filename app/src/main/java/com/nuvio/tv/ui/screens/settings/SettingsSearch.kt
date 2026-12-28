@@ -36,7 +36,9 @@ internal data class SettingsSearchEntry(
     /** The row only exists while the viewing style is Custom. */
     val needsCustomStyle: Boolean = false,
     /** The row only exists while a viewing style other than Custom is chosen. */
-    val needsViewingStyle: Boolean = false
+    val needsViewingStyle: Boolean = false,
+    /** The row only exists while there is a server the viewer allowed in spite of its certificate. */
+    val needsAllowedServers: Boolean = false
 )
 
 internal fun SettingsSearchEntry.availableIn(isEssentialMode: Boolean): Boolean = when (modes) {
@@ -55,6 +57,8 @@ internal fun SettingsSearchEntry.onThisHomeScreen(tvHomeRows: Boolean): Boolean 
 internal fun SettingsSearchEntry.inThisBuild(speechSubtitles: Boolean): Boolean = !needsSpeechSubtitles || speechSubtitles
 
 internal fun SettingsSearchEntry.fitsStyle(custom: Boolean): Boolean = if (custom) !needsViewingStyle else !needsCustomStyle
+
+internal fun SettingsSearchEntry.withServers(anyAllowed: Boolean): Boolean = !needsAllowedServers || anyAllowed
 
 internal fun SettingsSearchEntry.shownIn(isV2: Boolean): Boolean = when (look) {
     SettingsSearchLook.BOTH -> true
@@ -106,7 +110,16 @@ private fun rankInTitle(title: String, token: String): Int? {
     return 2
 }
 
-private fun rankToken(doc: SettingsSearchDoc, token: String): Int? {
+/** Words Arc's English no longer uses, which people still type. */
+private val OLD_WORDS = mapOf("movies" to "film", "streams" to "source")
+
+private fun newWord(token: String): String? =
+    if (token.length < 4) null else OLD_WORDS.entries.firstOrNull { it.key.startsWith(token) }?.value
+
+private fun rankToken(doc: SettingsSearchDoc, token: String): Int? =
+    listOfNotNull(rankExact(doc, token), newWord(token)?.let { rankExact(doc, it) }).minOrNull()
+
+private fun rankExact(doc: SettingsSearchDoc, token: String): Int? {
     val inTitle = listOfNotNull(rankInTitle(doc.title, token), rankInTitle(doc.altTitle, token)).minOrNull()
     return inTitle ?: when {
         token in doc.keywords -> 3
@@ -144,4 +157,23 @@ internal fun SettingsCategory.searchTitle(): Int = when (this) {
     SettingsCategory.ABOUT -> R.string.about_title
     SettingsCategory.DEBUG -> R.string.settings_debug
     SettingsCategory.EXPERIENCE -> R.string.settings_experience
+    SettingsCategory.SOUND -> R.string.settings_menu_sound
+    SettingsCategory.SUBTITLES -> R.string.settings_menu_subtitles
+    SettingsCategory.PICTURE -> R.string.settings_menu_picture
+    SettingsCategory.HELP -> R.string.settings_menu_help
+    SettingsCategory.MY_ACCOUNT -> R.string.settings_account
+    SettingsCategory.SOURCE_CHOICE -> R.string.stream_choice_title
+    SettingsCategory.SOURCE_CARDS -> R.string.settings_source_cards
+    SettingsCategory.TORRENTS -> R.string.settings_p2p_title
+}
+
+/** What the menu calls an entry; an entry whose page grew has a new name there. */
+@StringRes
+internal fun SettingsCategory.menuTitle(isEssentialMode: Boolean): Int = if (isEssentialMode) searchTitle() else when (this) {
+    SettingsCategory.ACCOUNT -> R.string.settings_menu_account
+    SettingsCategory.APPEARANCE -> R.string.settings_menu_look
+    SettingsCategory.LAYOUT -> R.string.settings_menu_home
+    SettingsCategory.CONTENT_DISCOVERY -> R.string.settings_menu_sources
+    SettingsCategory.TRACKING -> R.string.settings_menu_tracking
+    else -> searchTitle()
 }

@@ -11,11 +11,13 @@ import com.nuvio.tv.LocalRootRoutes
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.padding
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavBackStackEntry
 import androidx.navigation.NavGraphBuilder
 
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.EnterExitState
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.fadeIn
@@ -109,11 +111,13 @@ fun NuvioNavHost(
 // keeps a constant width while navigating between root and non-root routes.
 private fun NavGraphBuilder.rootComposable(
     route: String,
+    homeReturn: HomeReturn,
     content: @Composable (NavBackStackEntry) -> Unit
 ) {
     composable(route) { backStackEntry ->
         val inset = if (route in LocalRootRoutes.current) LocalRootContentInset.current else 0.dp
-        Box(modifier = Modifier.padding(start = inset)) {
+        val gone = { homeReturn.cut && transition.targetState == EnterExitState.PostExit }
+        Box(modifier = Modifier.drawWithContent { if (!gone()) drawContent() }.padding(start = inset)) {
             content(backStackEntry)
         }
     }
@@ -144,6 +148,7 @@ private fun PlaybackNavHost(
     SourcePinLock(navController)
     val v2 = com.nuvio.tv.ui.v2.appearance.LocalV2Appearance.current != null
     // Keep destination overlap short: both populated screens otherwise draw through the whole transition.
+    val homeReturn = rememberHomeReturn(navController)
     val transitionMs = if (v2) 180 else NuvioMotion.tokens.durations.medium
     NavHost(
         navController = navController,
@@ -154,7 +159,7 @@ private fun PlaybackNavHost(
             val isAutoPlayNav = targetState.arguments
                 ?.getString("autoPlayNav")
                 ?.toBooleanStrictOrNull() == true
-            if ((isStreamToPlayer(from, to) && isAutoPlayNav) ||
+            if (homeReturn.cut || (isStreamToPlayer(from, to) && isAutoPlayNav) ||
                 (v2 && (from.startsWith("detail/") || to.startsWith("detail/")))) {
                 EnterTransition.None
             } else {
@@ -167,7 +172,7 @@ private fun PlaybackNavHost(
             val isAutoPlayNav = targetState.arguments
                 ?.getString("autoPlayNav")
                 ?.toBooleanStrictOrNull() == true
-            if ((isStreamToPlayer(from, to) && isAutoPlayNav) ||
+            if (homeReturn.cut || (isStreamToPlayer(from, to) && isAutoPlayNav) ||
                 (v2 && (from.startsWith("detail/") || to.startsWith("detail/")))) {
                 ExitTransition.None
             } else if (coversPreviousScreen(to)) {
@@ -182,7 +187,7 @@ private fun PlaybackNavHost(
             val isAutoPlayNav = initialState.arguments
                 ?.getString("autoPlayNav")
                 ?.toBooleanStrictOrNull() == true
-            if ((isPlayerToStream(from, to) && isAutoPlayNav) ||
+            if (homeReturn.cut || (isPlayerToStream(from, to) && isAutoPlayNav) ||
                 (v2 && (from.startsWith("detail/") || to.startsWith("detail/")))) {
                 EnterTransition.None
             } else if (coversPreviousScreen(from)) {
@@ -197,7 +202,7 @@ private fun PlaybackNavHost(
             val isAutoPlayNav = initialState.arguments
                 ?.getString("autoPlayNav")
                 ?.toBooleanStrictOrNull() == true
-            if ((isPlayerToStream(from, to) && isAutoPlayNav) ||
+            if (homeReturn.cut || (isPlayerToStream(from, to) && isAutoPlayNav) ||
                 (v2 && (from.startsWith("detail/") || to.startsWith("detail/")))) {
                 ExitTransition.None
             } else {
@@ -226,7 +231,7 @@ private fun PlaybackNavHost(
             )
         }
 
-        rootComposable(Screen.Home.route) {
+        rootComposable(Screen.Home.route, homeReturn) {
             fun createContinueWatchingRoute(
                 item: ContinueWatchingItem,
                 manualSelection: Boolean = false,
@@ -345,7 +350,7 @@ private fun PlaybackNavHost(
                         collectionId == com.nuvio.tv.core.scout.ScoutMixCatalogProvider.COLLECTION_ID ->
                             navController.navigate(Screen.ScoutMix.createRoute(folderId))
                         surprise != null -> navController.navigate(
-                            Screen.Detail.createRoute("tmdb:${surprise.tmdbId}", if (surprise.tv) "series" else "movie", null)
+                            Screen.Detail.createRoute("tmdb:${surprise.tmdbId}", if (surprise.tv) "series" else "movie", null, heroBackdropUrl = surprise.backdrop)
                         )
                         scoutTile && folderId in setOf(
                             com.nuvio.tv.core.scout.ScoutCatalogProvider.FOLDER_SURPRISE,
@@ -1355,7 +1360,7 @@ private fun PlaybackNavHost(
         composable(Screen.ScoutAsk.route) {
             com.nuvio.tv.ui.screens.scout.ask.AskScreen(
                 onOpenTitle = { itemId, itemType ->
-                    navController.navigate(Screen.Detail.createRoute(itemId = itemId, itemType = itemType))
+                    navController.openDetailWithPicture(itemId, itemType)
                 },
                 onBack = { navController.popBackStack() }
             )
@@ -1377,7 +1382,7 @@ private fun PlaybackNavHost(
         ) {
             com.nuvio.tv.ui.screens.scout.ask.AskScreen(
                 onOpenTitle = { itemId, itemType ->
-                    navController.navigate(Screen.Detail.createRoute(itemId = itemId, itemType = itemType))
+                    navController.openDetailWithPicture(itemId, itemType)
                 },
                 onBack = { navController.popBackStack() }
             )
@@ -1414,7 +1419,7 @@ private fun PlaybackNavHost(
                     )
                 },
                 onOpenShow = { show ->
-                    navController.navigate(Screen.Detail.createRoute(show.id, show.type, show.addonBaseUrl))
+                    navController.navigate(Screen.Detail.createRoute(show.id, show.type, show.addonBaseUrl, heroBackdropUrl = show.backdrop, heroLogoUrl = show.logo))
                 },
                 onFindShow = { navController.navigate(Screen.Search.route) },
                 onAdjust = { recipe -> navController.navigate(Screen.ScoutMixOwn.createRoute(recipe)) }
@@ -1431,22 +1436,14 @@ private fun PlaybackNavHost(
             )
         }
 
-        rootComposable(Screen.Search.route) { backStackEntry ->
+        rootComposable(Screen.Search.route, homeReturn) { backStackEntry ->
             val searchViewModel: com.nuvio.tv.ui.screens.search.SearchViewModel =
                 androidx.hilt.navigation.compose.hiltViewModel(backStackEntry)
             SearchScreen(
                 viewModel = searchViewModel,
                 onAskScout = { question -> navController.navigate(Screen.ScoutAskQuestion.createRoute(question)) },
                 onNavigateToDetail = { itemId, itemType, addonBaseUrl ->
-                    val heroBackdrop = HeroBackdropState.consumeAndClear()
-                    navController.navigate(
-                        Screen.Detail.createRoute(
-                            itemId = itemId,
-                            itemType = itemType,
-                            addonBaseUrl = addonBaseUrl,
-                            heroBackdropUrl = heroBackdrop
-                        )
-                    )
+                    navController.openDetailWithPicture(itemId, itemType, addonBaseUrl)
                 },
                 onNavigateToSeeAll = { catalogId, addonId, type ->
                     navController.navigate(
@@ -1457,28 +1454,20 @@ private fun PlaybackNavHost(
             )
         }
 
-        rootComposable(Screen.Discover.route) {
+        rootComposable(Screen.Discover.route, homeReturn) {
             DiscoverScreen(
                 showBuiltInHeader = !hideBuiltInHeaders,
                 onNavigateToDetail = { itemId, itemType, addonBaseUrl ->
-                    val heroBackdrop = HeroBackdropState.consumeAndClear()
-                    navController.navigate(
-                        Screen.Detail.createRoute(
-                            itemId = itemId,
-                            itemType = itemType,
-                            addonBaseUrl = addonBaseUrl,
-                            heroBackdropUrl = heroBackdrop
-                        )
-                    )
+                    navController.openDetailWithPicture(itemId, itemType, addonBaseUrl)
                 }
             )
         }
 
-        rootComposable(Screen.Library.route) {
+        rootComposable(Screen.Library.route, homeReturn) {
             LibraryScreen(
                 showBuiltInHeader = !hideBuiltInHeaders,
                 onNavigateToDetail = { itemId, itemType, addonBaseUrl ->
-                    navController.navigate(Screen.Detail.createRoute(itemId, itemType, addonBaseUrl))
+                    navController.openDetailWithPicture(itemId, itemType, addonBaseUrl)
                 },
                 onNavigateToCatalogSeeAll = { catalogId, addonId, type ->
                     navController.navigate(Screen.CatalogSeeAll.createRoute(catalogId, addonId, type))
@@ -1507,18 +1496,18 @@ private fun PlaybackNavHost(
             )
         }
 
-        rootComposable(Screen.Calendar.route) {
+        rootComposable(Screen.Calendar.route, homeReturn) {
             com.nuvio.tv.ui.screens.calendar.CalendarScreen(
                 showBuiltInHeader = !hideBuiltInHeaders,
                 onOpenTitle = { row ->
                     val itemId = row.contentId ?: return@CalendarScreen
-                    navController.navigate(Screen.Detail.createRoute(itemId, row.apiType))
+                    navController.openDetailWithPicture(itemId, row.apiType)
                 },
                 onWatch = { target -> navController.openCalendarWatchTarget(target) }
             )
         }
 
-        rootComposable(Screen.Settings.route) { backStackEntry ->
+        rootComposable(Screen.Settings.route, homeReturn) { backStackEntry ->
             SettingsScreen(
                 startPage = backStackEntry.savedStateHandle.get<String>(SETTINGS_START_PAGE),
                 showBuiltInHeader = !hideBuiltInHeaders,
@@ -1663,7 +1652,7 @@ private fun PlaybackNavHost(
             com.nuvio.tv.ui.screens.scout.ScoutWordsScreen()
         }
 
-        rootComposable(Screen.Scout.route) {
+        rootComposable(Screen.Scout.route, homeReturn) {
             com.nuvio.tv.ui.screens.scout.ScoutQuickStartGate(onOffer = { navController.navigate(Screen.ScoutQuickStart.route) })
             val askAccess: com.nuvio.tv.ui.screens.scout.ask.AskAccessViewModel = androidx.hilt.navigation.compose.hiltViewModel()
             val askHasKey by askAccess.hasKey.collectAsStateWithLifecycle()
@@ -1702,8 +1691,7 @@ private fun PlaybackNavHost(
         ) {
             com.nuvio.tv.ui.screens.collection.FolderDetailScreen(
                 onNavigateToDetail = { itemId, itemType, addonBaseUrl ->
-                    val art = HeroBackdropState.consumeArtworkForTitle(itemId, itemType)
-                    navController.navigate(Screen.Detail.createRoute(itemId, itemType, addonBaseUrl, heroBackdropUrl = art?.backdropUrl, heroLogoUrl = art?.logoUrl))
+                    navController.openDetailWithPicture(itemId, itemType, addonBaseUrl)
                 },
                 onBack = { navController.popBackStack() }
             )
@@ -1792,8 +1780,7 @@ private fun PlaybackNavHost(
                 searchViewModel = searchViewModel,
                 viewModel = homeViewModel,
                 onNavigateToDetail = { itemId, itemType, addonBaseUrl ->
-                    val art = HeroBackdropState.consumeArtworkForTitle(itemId, itemType)
-                    navController.navigate(Screen.Detail.createRoute(itemId, itemType, addonBaseUrl, heroBackdropUrl = art?.backdropUrl, heroLogoUrl = art?.logoUrl))
+                    navController.openDetailWithPicture(itemId, itemType, addonBaseUrl)
                 },
                 onBackPress = { navController.popBackStack() }
             )
@@ -1813,7 +1800,7 @@ private fun PlaybackNavHost(
             CastDetailScreen(
                 onBackPress = { navController.popBackStack() },
                 onNavigateToDetail = { itemId, itemType, addonBaseUrl ->
-                    navController.navigate(Screen.Detail.createRoute(itemId, itemType, addonBaseUrl))
+                    navController.openDetailWithPicture(itemId, itemType, addonBaseUrl)
                 }
             )
         }
@@ -1833,17 +1820,23 @@ private fun PlaybackNavHost(
             TmdbEntityBrowseScreen(
                 onBackPress = { navController.popBackStack() },
                 onNavigateToDetail = { itemId, itemType, addonBaseUrl ->
-                    navController.navigate(Screen.Detail.createRoute(itemId, itemType, addonBaseUrl))
+                    navController.openDetailWithPicture(itemId, itemType, addonBaseUrl)
                 }
             )
         }
     }
 }
 
+/** Opens a title's page with the picture and logo the page before it handed over for this very title. */
+private fun androidx.navigation.NavController.openDetailWithPicture(id: String, type: String, addonBaseUrl: String? = null) {
+    val art = HeroBackdropState.consumeArtworkForTitle(id, type)
+    navigate(Screen.Detail.createRoute(id, type, addonBaseUrl, heroBackdropUrl = art?.backdropUrl, heroLogoUrl = art?.logoUrl))
+}
+
 @androidx.compose.runtime.Composable
 private fun ScoutPageRoute(navController: androidx.navigation.NavHostController, askHasKey: Boolean, startOnTaste: Boolean, startOnMixes: Boolean = false) {
     com.nuvio.tv.ui.screens.scout.ScoutScreen(
-        onOpenTitle = { id, type -> navController.navigate(Screen.Detail.createRoute(id, type, null)) },
+        onOpenTitle = { id, type -> navController.openDetailWithPicture(id, type) },
         onPlayTitle = { id, type, backdrop, logo ->
             navController.navigate(Screen.Detail.createRoute(id, type, null, heroBackdropUrl = backdrop, playOnLoad = true, heroLogoUrl = logo))
         },

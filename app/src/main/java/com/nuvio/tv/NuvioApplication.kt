@@ -162,12 +162,17 @@ class NuvioApplication : Application(), SingletonImageLoader.Factory {
         warmStartPreferences()
         com.nuvio.tv.core.network.ArcDns.init(this)
         com.nuvio.tv.core.network.ArcProxy.init(this)
+        com.nuvio.tv.core.network.StreamTrust.attach(this).let { allowed ->
+            kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch { allowed.load() }
+        }
         (getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager).let { am ->
             val info = ActivityManager.MemoryInfo().also(am::getMemoryInfo)
             com.nuvio.tv.core.image.HomeLoadLevel.init(info.totalMem, am.isLowRamDevice, Runtime.getRuntime().availableProcessors())
         }
+        com.nuvio.tv.core.util.StartupLatencyTrace.coldOnce("app_prepared")
         super.onCreate()
         com.nuvio.tv.core.util.StartupLatencyTrace.coldOnce("app_injected")
+        com.nuvio.tv.core.performance.ListRowsAhead.applySwitch()
         // Once, on the first start after an update: before the first screen reads the look, so it never flips.
         if (uiDefaultsUpgrade.pending()) kotlinx.coroutines.runBlocking(kotlinx.coroutines.Dispatchers.IO) { runCatching { uiDefaultsUpgrade.run() } }
         if (appearanceTidyUpgrade.pending()) kotlinx.coroutines.runBlocking(kotlinx.coroutines.Dispatchers.IO) { runCatching { appearanceTidyUpgrade.run() } }
@@ -208,8 +213,7 @@ class NuvioApplication : Application(), SingletonImageLoader.Factory {
         // delayed and on IO: walking thousands of cache entries must not land
         // on the cold-start path.
         kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
-            delay(CACHE_READOUT_DELAY_MS)
-            logCacheSizes()
+            readCacheSizes(CACHE_READOUT_DELAY_MS, ::logCacheSizes)
         }
 
         // The playback window follows the Automatic speed-up switch from the first connection on, prewarm included.
@@ -431,4 +435,11 @@ class NuvioApplication : Application(), SingletonImageLoader.Factory {
             .bitmapFactoryMaxParallelism(com.nuvio.tv.core.image.HOME_POSTER_BITMAP_PARALLELISM)
             .build()
     }
+}
+
+/** Walking the caches reads thousands of files for one log line, so it waits for a film to end too. */
+internal suspend fun readCacheSizes(delayMs: Long, read: () -> Unit) {
+    delay(delayMs)
+    com.nuvio.tv.core.player.PlayerSessionTracker.awaitClosed()
+    read()
 }

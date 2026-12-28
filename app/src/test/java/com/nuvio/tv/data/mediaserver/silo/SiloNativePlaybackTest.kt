@@ -1,5 +1,6 @@
 package com.nuvio.tv.data.mediaserver.silo
 
+import com.nuvio.tv.core.player.FrameRateUtils.FilmDynamicRange
 import com.nuvio.tv.data.mediaserver.ServerChapter
 import com.nuvio.tv.data.mediaserver.ServerConnection
 import com.nuvio.tv.data.mediaserver.ServerException
@@ -13,12 +14,24 @@ import com.nuvio.tv.data.mediaserver.ServerPlaybackTarget
 import com.nuvio.tv.data.mediaserver.ServerPlayerCapabilities
 import com.nuvio.tv.data.mediaserver.ServerSegment
 import com.nuvio.tv.data.mediaserver.ServerSegmentKind
+import com.nuvio.tv.data.mediaserver.ServerSessionEnd
 import com.nuvio.tv.data.mediaserver.ServerSession
 import com.nuvio.tv.data.mediaserver.ServerSignInIssue
 import com.nuvio.tv.data.mediaserver.mediabrowser.TestHttp
 import com.nuvio.tv.data.mediaserver.mediabrowser.testIdentity
 import com.nuvio.tv.data.mediaserver.mediabrowser.text
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
@@ -517,6 +530,37 @@ class SiloNativePlaybackTest {
     }
 
     @Test
+    fun theServersReasonForClosingASessionIsRead() = runTest {
+        fun problem(status: Int, type: String, extra: String = "") =
+            Reply(status, """{"type":"https://siloserver.org/docs/api/v2/problems/$type","title":"x","status":$status,"detail":"","instance":"i"$extra}""")
+        val answers = mapOf(
+            problem(410, "playback_session_paused_timeout") to ServerSessionEnd.PAUSED_TOO_LONG,
+            problem(410, "playback_session_ended", ""","reason":"admin"""") to ServerSessionEnd.BY_ADMIN,
+            problem(410, "playback_session_ended", ""","reason":"no_progress"""") to ServerSessionEnd.OTHER,
+            problem(410, "playback_session_ended") to ServerSessionEnd.OTHER,
+            problem(404, "not_found") to ServerSessionEnd.FORGOTTEN
+        )
+        answers.forEach { (answer, end) ->
+            val (provider, _) = silo { request -> answer.takeIf { request.url.encodedPath == "/api/v2/playback/s-1/progress" } }
+            val playback = provider.preparePlayback(session(), request())
+            assertEquals(null, provider.sessionEnd(playback))
+
+            provider.report(session(), playback, ServerPlaybackEvent(ServerPlaybackEventType.PROGRESS, 10_000L, true))
+
+            assertEquals(end, provider.sessionEnd(playback))
+        }
+    }
+
+    @Test
+    fun theStartAsksToBeToldAboutAPauseThatRanTooLong() = runTest {
+        val (provider, http) = silo()
+        provider.preparePlayback(session(), request())
+
+        val start = http.requests.single { it.url.encodedPath == "/api/v2/playback/start" }
+        assertTrue("paused_timeout_v1" in start.text)
+    }
+
+    @Test
     fun markersAndChaptersNameThePlayedFile() = runTest {
         val (provider, http) = silo()
 
@@ -615,5 +659,359 @@ class SiloNativePlaybackTest {
 
         assertEquals(listOf("POST"), http.requests.filter { it.url.encodedPath == "/api/v2/watched/movie-tmdb-603" }.map { it.method })
         assertTrue(http.requests.none { it.url.encodedPath.startsWith("/api/v2/playback/s-1") })
+    }
+
+    private fun TestHttp.starts() = requests.count { it.url.encodedPath == "/api/v2/playback/start" }
+
+    private fun TestHttp.closed() = requests.filter { it.method == "DELETE" }
+
+    private fun limitReached() = """{"protocol_version":3,"outcome":"adaptation_unavailable","terminal":{"reason":"stream_limit_reached","message":"m","retryable":true}}"""
+
+    private suspend fun waitUntil(met: () -> Boolean) = withContext(Dispatchers.IO) {
+        withTimeout(5_000L) { while (!met()) delay(5L) }
+    }
+
+    @Test
+    fun aSessionNothingWasPlayedFromIsClosedWithoutAPosition() = runTest {
+        val (provider, http) = silo()
+        val playback = provider.preparePlayback(session(), request("43"))
+
+        provider.discard(session(), playback)!!.join()
+
+        val stop = http.closed().single()
+        assertEquals("/api/v2/playback/s-1", stop.url.encodedPath)
+        val body = Json.parseToJsonElement(stop.text).jsonObject
+        assertEquals(setOf("installation_id", "stop_id"), body.keys)
+        assertNull(provider.discard(session(), playback))
+    }
+
+    @Test
+    fun aFilmThatIsPlayingIsNeverDiscarded() = runTest {
+        val (provider, http) = silo()
+        val playback = provider.preparePlayback(session(), request("43"))
+        provider.report(session(), playback, ServerPlaybackEvent(ServerPlaybackEventType.START, 0L, isPaused = false))
+
+        assertNull(provider.discard(session(), playback))
+        assertTrue(http.closed().isEmpty())
+    }
+
+    @Test
+    fun leavingBeforeTheStartIsSentOpensNothing() = runTest {
+        val asked = CountDownLatch(1)
+        val go = CountDownLatch(1)
+        val (provider, http) = silo { request ->
+            if (request.url.encodedPath.startsWith("/api/v2/watch/")) {
+                asked.countDown()
+                go.await(5, TimeUnit.SECONDS)
+            }
+            null
+        }
+        val press = launch(Dispatchers.IO) { provider.preparePlayback(session(), request("43")) }
+        withContext(Dispatchers.IO) { asked.await(5, TimeUnit.SECONDS) }
+
+        press.cancelAndJoin()
+        go.countDown()
+
+        assertEquals(0, http.starts())
+        assertTrue(http.closed().isEmpty())
+    }
+
+    @Test
+    fun leavingWhileSiloAnswersClosesTheSessionItOpens() = runTest {
+        val asked = CountDownLatch(1)
+        val go = CountDownLatch(1)
+        val (provider, http) = silo { request ->
+            if (request.url.encodedPath == "/api/v2/playback/start") {
+                asked.countDown()
+                go.await(5, TimeUnit.SECONDS)
+            }
+            null
+        }
+        val press = launch(Dispatchers.IO) { provider.preparePlayback(session(), request("43")) }
+        withContext(Dispatchers.IO) { asked.await(5, TimeUnit.SECONDS) }
+
+        press.cancelAndJoin()
+        assertTrue(http.closed().isEmpty())
+        go.countDown()
+
+        waitUntil { http.closed().size == 1 }
+        assertEquals("/api/v2/playback/s-1", http.closed().single().url.encodedPath)
+    }
+
+    @Test
+    fun aSecondPressRightAfterBackStartsOnAServerWithRoomForOneStream() = runBlocking {
+        val asked = CountDownLatch(1)
+        val go = CountDownLatch(1)
+        val opened = AtomicInteger()
+        val open = AtomicInteger()
+        val answers = ConcurrentHashMap<Request, Reply>()
+        fun answer(request: Request): Reply? =
+            when {
+                request.url.encodedPath == "/api/v2/playback/start" -> {
+                    if (open.get() > 0) {
+                        go.countDown()
+                        Reply(201, limitReached())
+                    } else {
+                        open.incrementAndGet()
+                        if (opened.incrementAndGet() == 1) {
+                            asked.countDown()
+                            go.await(5, TimeUnit.SECONDS)
+                        }
+                        Reply(201, decision())
+                    }
+                }
+                request.method == "DELETE" -> Reply(200, """{"outcome":"stopped"}""").also { open.decrementAndGet() }
+                else -> null
+            }
+        // The status and the body are read one after the other.
+        val (provider, http) = silo { request -> answers[request] ?: answer(request)?.also { answers[request] = it } }
+        val press = launch(Dispatchers.IO) { provider.preparePlayback(session(), request("43")) }
+        withContext(Dispatchers.IO) { asked.await(5, TimeUnit.SECONDS) }
+        press.cancelAndJoin()
+
+        val playback = provider.preparePlayback(session(), request("43"))
+
+        assertEquals("s-1", playback.playSessionId)
+        assertEquals(3, http.starts())
+        assertEquals(1, http.closed().size)
+        val attempts = http.requests.filter { it.url.encodedPath == "/api/v2/playback/start" }
+            .map { Json.parseToJsonElement(it.text).jsonObject["playback_attempt_id"]!!.jsonPrimitive.content }
+        assertEquals(3, attempts.toSet().size)
+    }
+
+    @Test
+    fun aStreamLimitWithNothingBeingClosedIsAskedOnlyOnce() = runTest {
+        val (provider, http) = silo(start = limitReached())
+
+        try {
+            provider.preparePlayback(session(), request("43"))
+            fail("expected the stream limit")
+        } catch (error: ServerException) {
+            assertEquals(ServerFailure.STREAM_LIMIT, error.failure)
+        }
+        assertEquals(1, http.starts())
+    }
+
+    @Test
+    fun aStartThatFailsAfterSiloOpenedTheSessionClosesIt() = runTest {
+        val asked = AtomicInteger()
+        var clock = 1_000L
+        val http = TestHttp(
+            status = { if (it.url.encodedPath.endsWith("/capabilities") && asked.get() > 1) 503 else if (it.url.encodedPath.endsWith("/start")) 201 else 200 },
+            responder = { request ->
+                when (request.url.encodedPath) {
+                    "/api/v2/playback/capabilities" -> capabilities
+                    "/api/v2/watch/movie-tmdb-603" -> watch
+                    "/api/v2/playback/start" -> decision().also { asked.set(2); clock += 60 * 60_000L }
+                    else -> """{"outcome":"stopped"}"""
+                }
+            }
+        )
+        val provider = SiloNativeProvider(http.client, testIdentity, now = { clock })
+
+        try {
+            provider.preparePlayback(session(), request("43"))
+            fail("expected a failure")
+        } catch (_: ServerException) {
+        }
+
+        waitUntil { http.closed().size == 1 }
+    }
+
+    private fun quickSilo(
+        fast: Boolean = true,
+        clock: () -> Long = { 1_000L },
+        start: String = decision(),
+        routes: (Request) -> Reply? = { null }
+    ): Pair<SiloNativeProvider, TestHttp> {
+        val http = silo(start, routes).second
+        return SiloNativeProvider(http.client, testIdentity, now = clock, oneRequestStart = { fast }) to http
+    }
+
+    private fun TestHttp.paths() = requests.map { it.url.encodedPath.removePrefix("/api/v2/") }
+
+    private fun TestHttp.watches() = paths().count { it.startsWith("watch/") }
+
+    private suspend fun listed(provider: SiloNativeProvider, http: TestHttp, from: ServerSession = session()) {
+        provider.candidates(from, "movie-tmdb-603")
+        waitUntil { "playback/capabilities" in http.paths() }
+        withContext(Dispatchers.IO) { delay(50L) }
+    }
+
+    private fun sessionOf(
+        connection: String = "c1", profile: String = "p1", user: String = "1", address: String = base, credentialRef: String = "k1"
+    ) = ServerSession(
+        ServerConnection(connection, SiloNativeProvider.ID, "Silo", address, "srv", user, "laura", credentialRef),
+        credential.replace("\"p1\"", "\"$profile\""),
+        address
+    )
+
+    @Test
+    fun aListedFilmOpensWithOneRequest() = runBlocking {
+        val (provider, http) = quickSilo()
+        listed(provider, http)
+        val before = http.paths().size
+
+        val playback = provider.preparePlayback(session(), request("43"))
+
+        assertEquals(listOf("playback/start"), http.paths().drop(before))
+        assertEquals(ServerPlayMethod.DIRECT_PLAY, playback.playMethod)
+        assertEquals(listOf("eng TrueHD Atmos 7.1", "ita AC3 2.0"), playback.audioTracks.map { it.label })
+        assertTrue(playback.transcodeOffered)
+    }
+
+    @Test
+    fun theSourceListOpensNothingOnTheServer() = runBlocking {
+        val (provider, http) = quickSilo()
+
+        repeat(3) { listed(provider, http) }
+
+        assertEquals(0, http.starts())
+        assertEquals(1, http.paths().count { it == "playback/capabilities" })
+    }
+
+    @Test
+    fun switchedOffEverythingIsAskedAsBefore() = runBlocking {
+        val (provider, http) = quickSilo(fast = false)
+        provider.candidates(session(), "movie-tmdb-603")
+
+        provider.preparePlayback(session(), request("43"))
+
+        assertEquals(
+            listOf("watch/movie-tmdb-603", "playback/capabilities", "watch/movie-tmdb-603", "playback/start"),
+            http.paths()
+        )
+    }
+
+    @Test
+    fun anUnlistedFilmDoesNotWaitForItsDetails() = runBlocking {
+        val go = CountDownLatch(1)
+        val (provider, http) = quickSilo { request ->
+            if (request.url.encodedPath.startsWith("/api/v2/watch/")) go.await(5, TimeUnit.SECONDS)
+            null
+        }
+
+        val playback = withTimeout(4_000L) { provider.preparePlayback(session(), request("43")) }
+        go.countDown()
+
+        assertEquals(ServerPlayMethod.DIRECT_PLAY, playback.playMethod)
+        assertTrue(playback.audioTracks.isEmpty())
+        assertEquals(1, http.starts())
+        assertTrue(http.closed().isEmpty())
+    }
+
+    @Test
+    fun missingDetailsDoNotStopTheFilm() = runBlocking {
+        val (provider, http) = quickSilo { request ->
+            if (request.url.encodedPath.startsWith("/api/v2/watch/")) Reply(503, "{}") else null
+        }
+
+        assertEquals(ServerPlayMethod.DIRECT_PLAY, provider.preparePlayback(session(), request("43")).playMethod)
+        assertEquals(1, http.starts())
+    }
+
+    @Test
+    fun aConvertedFilmKeepsItsTrackNames() = runBlocking {
+        val (provider, _) = quickSilo(start = decision("server_transcode_hls"))
+
+        val playback = provider.preparePlayback(session(), request("43", direct = false))
+
+        assertEquals(ServerPlayMethod.TRANSCODE, playback.playMethod)
+        assertEquals(listOf(true, false), playback.audioTracks.map { it.selected })
+    }
+
+    @Test
+    fun anotherSignInProfileOrServerIsAskedAnew() = runBlocking {
+        val others = listOf(
+            sessionOf(connection = "c2"), sessionOf(profile = "p2"), sessionOf(user = "2"),
+            sessionOf(address = "http://other.local:8090"), sessionOf(credentialRef = "k2")
+        )
+        others.forEach { other ->
+            val (provider, http) = quickSilo()
+            listed(provider, http)
+
+            provider.preparePlayback(other, request("43"))
+
+            waitUntil { http.watches() == 2 }
+        }
+    }
+
+    @Test
+    fun anOldAnswerAndASignOutAreForgotten() = runBlocking {
+        var clock = 1_000L
+        val (provider, http) = quickSilo(clock = { clock })
+        listed(provider, http)
+        clock += SiloListedTitles.MAX_AGE_MS
+        provider.preparePlayback(session(), request("43"))
+        waitUntil { http.watches() == 2 }
+
+        listed(provider, http)
+        provider.signOut(session())
+        provider.preparePlayback(session(), request("43"))
+        waitUntil { http.watches() == 4 }
+    }
+
+    @Test
+    fun aFilmSiloNoLongerAllowsIsRefusedWhateverWasListed() = runBlocking {
+        val refused = """{"type":"https://siloserver.org/docs/api/v2/problems/not_found","title":"x","status":404,"detail":"","instance":"i"}"""
+        val (provider, http) = quickSilo { if (it.url.encodedPath == "/api/v2/playback/start") Reply(404, refused) else null }
+        listed(provider, http)
+
+        try {
+            provider.preparePlayback(session(), request("43"))
+            fail("expected a refusal")
+        } catch (error: ServerException) {
+            assertEquals(ServerFailure.NOT_FOUND, error.failure)
+        }
+        assertEquals(1, http.starts())
+    }
+
+    @Test
+    fun theFrameRateComesWithTheListAndIsCheckedByThePlan() = runTest {
+        val rated = watch.replace("\"dv_profile\":7", "\"frame_rate\":\"24000/1001\",\"dv_profile\":7")
+        val planned = decision().replace("\"media_file_id\":\"43\",\"duration_seconds\"", "\"media_file_id\":\"43\",\"frame_rate\":\"24/1\",\"duration_seconds\"")
+        val (provider, _) = silo(start = planned) { if (it.url.encodedPath.startsWith("/api/v2/watch/")) Reply(200, rated) else null }
+
+        assertEquals(listOf(null, 23.976f), provider.candidates(session(), "movie-tmdb-603").map { it.frameRate?.let { rate -> Math.round(rate * 1000) / 1000f } })
+        assertEquals(24f, provider.preparePlayback(session(), request("43")).frameRate)
+    }
+
+    @Test
+    fun aFrameRateIsReadFromAFractionOrANumberOnly() {
+        fun rate(json: String) = siloFrameRate(Json.parseToJsonElement(json))
+
+        assertEquals(29.97f, rate("\"30000/1001\"")!!, 0.001f)
+        assertEquals(25f, rate("\"25\""))
+        assertEquals(23.976f, rate("23.976"))
+        listOf("\"0/0\"", "\"24/0\"", "\"\"", "\"abc\"", "null", "{}", "\"90000/1\"", "0").forEach { assertNull(it, rate(it)) }
+        assertNull(siloFrameRate(null))
+    }
+
+    @Test
+    fun theLogNamesEachRequestOfAStart() = runTest {
+        var at = 0L
+        val steps = SiloStartSteps { at }
+
+        steps.timed("capabilities") { at += 3_000_000L }
+        steps.note("watch", "kept")
+
+        assertEquals("SILO_START capabilities 3 ms, watch kept", steps.line())
+    }
+
+    @Test
+    fun theOpenedSessionSaysWhatPictureTheFileHas() = runTest {
+        suspend fun opened(facts: String): com.nuvio.tv.data.mediaserver.ServerPlaybackSession {
+            val planned = decision().replace("\"media_file_id\":\"43\",\"duration_seconds\"", "\"media_file_id\":\"43\",$facts\"duration_seconds\"")
+            return silo(start = planned).first.preparePlayback(session(), request("43"))
+        }
+
+        val film = opened("\"width\":3840,\"height\":1600,\"dynamic_range\":\"dolby_vision\",")
+        assertEquals(listOf(3840, 1600), listOf(film.videoWidth, film.videoHeight))
+        assertEquals(FilmDynamicRange.DOLBY_VISION, film.dynamicRange)
+        assertEquals(FilmDynamicRange.HDR10, opened("\"dynamic_range\":\"hdr10_plus\",").dynamicRange)
+        assertEquals(FilmDynamicRange.UNKNOWN, opened("\"dynamic_range\":\"hdr_unknown\",").dynamicRange)
+        val bare = opened("\"width\":0,\"height\":\"tall\",\"dynamic_range\":\"new_kind\",")
+        assertEquals(listOf(null, null, null), listOf(bare.videoWidth, bare.videoHeight, bare.dynamicRange))
+        assertNull(opened("").videoWidth)
     }
 }

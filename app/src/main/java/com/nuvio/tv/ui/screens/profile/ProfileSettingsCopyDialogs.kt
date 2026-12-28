@@ -2,6 +2,7 @@
 
 package com.nuvio.tv.ui.screens.profile
 
+import com.nuvio.tv.ui.components.dialogButtons
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -142,7 +143,7 @@ internal fun ProfileSettingsSourceDialog(
             style = MaterialTheme.typography.bodySmall
         )
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier.dialogButtons().fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(
                 NuvioTheme.components.dialog.actionSpacing
             )
@@ -267,7 +268,7 @@ internal fun CopyProfileSettingsDialog(
             )
         }
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier.dialogButtons().fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(
                 NuvioTheme.components.dialog.actionSpacing
             )
@@ -341,7 +342,7 @@ private fun SourceProfileButton(
             enabled = enabled,
             modifier = modifier.fillMaxWidth()
                 .onFocusChanged { focused = it.isFocused }
-                .originalLookTab(focused, selected, CircleShape) { card },
+                .originalLookTab(focused && enabled, selected, CircleShape) { card },
             shape = ButtonDefaults.shape(CircleShape),
             colors = ButtonDefaults.colors(
                 containerColor = Color.Transparent,
